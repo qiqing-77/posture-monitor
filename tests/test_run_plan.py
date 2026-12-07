@@ -4,6 +4,7 @@
 沒有量角器數字、兩趟 desk_offset_cm 都是 10、基準和端正坐差十幾度沒有重取。
 組員一次只來一小時，這些測試盯的是「當場擋下來」與「重量不弄亂檔名」。
 """
+import dataclasses
 import io
 import json
 import os
@@ -70,6 +71,13 @@ def test_each_trip_becomes_a_study_command_the_real_parser_accepts():
     tilt = plan.trips[2]
     ns = parser.parse_args(["study"] + trip_argv(plan, tilt, "S02", None))
     assert ns.target_angle_deg == "20,20" and ns.desk_offset_cm is None
+
+
+def test_a_plan_can_still_turn_raw_snapshots_off():
+    """study 預設會存原圖，計畫檔寫 false 時要明確傳下去。"""
+    plan = dataclasses.replace(load_plan(PLAN), snapshot_raw=False)
+    argv = trip_argv(plan, plan.trips[0], "S02", None)
+    assert not posture.build_parser().parse_args(["study"] + argv).snapshot_raw
 
 
 @pytest.mark.parametrize("data, words", [

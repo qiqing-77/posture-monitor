@@ -333,8 +333,7 @@ def trip_argv(plan: Plan, trip: PlanTrip, subject: str,
                  ",".join(_number_text(a) for a in trip.target_angles)]
     if order_group:
         argv += ["--order-group", order_group]
-    if plan.snapshot_raw:
-        argv.append("--snapshot-raw")
+    argv.append("--snapshot-raw" if plan.snapshot_raw else "--no-snapshot-raw")
     return argv
 
 

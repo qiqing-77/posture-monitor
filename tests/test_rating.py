@@ -160,10 +160,12 @@ def test_the_raw_copy_has_no_overlay_and_the_same_name(tmp_path):
     assert not np.array_equal(drawn, frame)
 
 
-def test_live_and_study_accept_the_raw_option_and_default_to_off():
+def test_raw_snapshots_are_kept_unless_turned_off():
     parser = load_posture_module().build_parser()
-    assert parser.parse_args(["live"]).snapshot_raw is False
-    assert parser.parse_args(["study", "--snapshot-raw"]).snapshot_raw is True
+    for command in ("live", "study", "monitor"):
+        assert parser.parse_args([command]).snapshot_raw is True
+        assert parser.parse_args([command, "--snapshot-raw"]).snapshot_raw is True
+        assert parser.parse_args([command, "--no-snapshot-raw"]).snapshot_raw is False
 
 
 # ---- 設定檔 -----------------------------------------------------------------

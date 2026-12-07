@@ -2600,9 +2600,12 @@ def build_parser() -> argparse.ArgumentParser:
                            help="只印角度不做超標判定，用來收集原始資料")
             p.add_argument("--snapshot-every", type=float, default=10.0,
                            help="存畫面的間隔秒數。study 一定會存，live 要搭配 --snapshots")
-            p.add_argument("--snapshot-raw", action="store_true",
+            p.add_argument("--snapshot-raw", action="store_true", default=True,
                            help="快照另存一份不疊骨架與點名的原圖（快照資料夾的 raw/），"
-                                "給 rating-pack 做外部評分者的盲評包。預設不存")
+                                "給 rating-pack 做外部評分者的盲評包。預設就會存")
+            p.add_argument("--no-snapshot-raw", dest="snapshot_raw",
+                           action="store_false",
+                           help="只存疊加版快照，不另存原圖")
         if name in ("live", "baseline", "study", "monitor"):
             p.add_argument("--overwrite", action="store_true",
                            help="允許覆蓋既有的基準檔或記錄檔")

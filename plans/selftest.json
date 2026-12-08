@@ -28,7 +28,7 @@
   "trips": [
     {
       "id": "trip1",
-      "title": "趟 1：自然坐、取基準、端正坐、頭前傾、軀幹前傾、端正坐",
+      "title": "趟 1：自然坐、取基準、端正坐、兩種前傾、端正坐",
       "before": ["natural"],
       "conditions": ["upright", "head-forward", "forward", "upright"],
       "desk_level": "base",
@@ -45,7 +45,7 @@
     },
     {
       "id": "trip4",
-      "title": "趟 4：取基準、端正坐、左肩高、右肩高",
+      "title": "趟 4：取基準、端正坐、單邊聳肩",
       "conditions": ["upright", "left-shoulder-up", "right-shoulder-up"],
       "desk_level": "base",
       "subject_does": [
@@ -54,7 +54,7 @@
     },
     {
       "id": "tiltA",
-      "title": "側傾 A：取基準、端正坐、左傾 20°、右傾 20°（每位受試者都要做）",
+      "title": "側傾 A：左右各 20°（每位受試者都要做）",
       "conditions": ["upright", "tilt-left", "tilt-right"],
       "desk_level": "base",
       "target_angle_deg": [20, 20],
@@ -69,12 +69,12 @@
     },
     {
       "id": "tiltB",
-      "title": "側傾 B：取基準、端正坐、左傾 10°、右傾 30°（每位受試者都要做）",
+      "title": "側傾 B：左 10°、右 30°（每位受試者都要做）",
       "conditions": ["upright", "tilt-left", "tilt-right"],
       "desk_level": "base",
       "target_angle_deg": [10, 30],
       "setup": [
-        "準備量角器與鉛垂線（或手機水平儀），做法與側傾 A 相同，只是這一趟左傾 10°、右傾 30°。"
+        "準備量角器與鉛垂線（或手機水平儀），做法與側傾 A 相同，只是這一趟左傾是 10°、右傾是 30°。先做哪一邊看上面「照這個順序做」那一行。"
       ],
       "subject_does": [
         "先把上身側彎到位，臉和肩膀仍然朝前，不要轉身。",

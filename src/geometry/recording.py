@@ -60,6 +60,11 @@ class Session:
         return float(np.mean(self.ca)) if self.ca else None
 
     @property
+    def mean_sym(self) -> float | None:
+        """整段的 θ_sym（扣基準）平均。沒有資料時是 None。"""
+        return float(np.mean(self.sym)) if self.sym else None
+
+    @property
     def mean_ka(self) -> float | None:
         """整段的 θ_KA（扣基準）平均。沒有資料或基準沒有這一項時是 None。"""
         return float(np.mean(self.ka)) if self.ka else None

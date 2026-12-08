@@ -82,7 +82,8 @@ from geometry.live_report import (elapsed_text, live_line,  # noqa: E402
 from geometry.scale_check import (check_scale,  # noqa: E402
                                  format_scale_check)
 from geometry.study import (baseline_path, build_trip_options,  # noqa: E402
-                            condition_brief, end_angle_footer, end_angle_for,
+                            condition_brief, condition_label,
+                            end_angle_footer, end_angle_for,
                             is_tilt, is_typing_segment, next_trial,
                             parse_conditions, parse_number_list,
                             parse_optional_conditions, review,
@@ -1234,7 +1235,13 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
     """
     trial = next_trial(root, args.subject, condition)
     csv_path, shots_dir = session_paths(root, args.subject, condition, trial)
-    head = f"接下來量「{condition}」第 {trial} 次，{args.seconds_each:.0f} 秒。"
+    target = None
+    if (trip is not None and tilt_index is not None
+            and tilt_index < len(trip.target_angles)):
+        target = trip.target_angles[tilt_index]
+    label = condition_label(condition, target)
+    head = (f">>> 這一段：{label} <<<\n"
+            f"接下來量「{condition}」第 {trial} 次，{args.seconds_each:.0f} 秒。")
     if before:
         head += "這一段在取基準之前，不扣基準。"
     _prompt(head + "\n" + condition_brief(condition), not args.no_prompt)
@@ -1243,7 +1250,7 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
     if trip is not None:
         measured = None
         if tilt_index is not None and not trip.measured_angles and not args.no_prompt:
-            measured = _ask_tilt_angle("量角器量到的實際角度是幾度？", args)
+            measured = _ask_tilt_angle(f"{label}：量角器量到的實際角度是幾度？", args)
         extra = segment_metadata(trip, condition, segment_index, tilt_index, measured)
     typing = is_typing_segment(condition, getattr(trip, "task", None))
     if typing:
@@ -1287,7 +1294,7 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
         # 誤差裡分不出是 θ_sym 不準還是受試者沒撐住。掉線的那一段會被重量，不問。
         end = end_angle_for(trip, tilt_index)
         if end is None and not args.no_prompt:
-            end = _ask_tilt_angle("量完了，量角器現在量到的角度是幾度？", args)
+            end = _ask_tilt_angle(f"{label} 量完了，量角器現在量到的角度是幾度？", args)
         if end is not None:
             with open(log.path, "a", encoding="utf-8") as handle:
                 handle.write(end_angle_footer(end))
@@ -1792,10 +1799,14 @@ def _plan_trip_args(parser, args, plan, trip, offset, order_group=None):
 def _plan_header(plan, trip, n: int, group: str | None = None,
                  natural_skipped: bool = False) -> list[str]:
     bar = "=" * 60
-    segments = list(trip.before) + (["取基準"] if trip.conditions else []) + list(trip.conditions)
+    angles = iter(trip.target_angles)
+    segments = [condition_label(c) for c in trip.before]
+    segments += ["取基準"] if trip.conditions else []
+    segments += [condition_label(c, next(angles, None) if is_tilt(c) else None)
+                 for c in trip.conditions]
     lines = ["", bar, f"  第 {n}/{len(plan.trips)} 趟：{trip.title}",
              f"  約 {estimated_minutes(plan, trip):.0f} 分鐘（不含重量）",
-             "  段落：" + " → ".join(segments)]
+             "  照這個順序做：" + " → ".join(segments)]
     if group is not None:
         lines.append(f"  順序：{group} 組")
     lines.append(bar)

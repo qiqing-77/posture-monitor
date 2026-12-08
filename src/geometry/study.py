@@ -101,6 +101,21 @@ def is_natural(condition: str) -> bool:
     return condition == "natural" or condition.startswith("natural-")
 
 
+# 給操作者看的中文名稱。檔名與標頭仍用英文的條件名稱。
+_LABELS = {
+    "natural": "自然坐", "upright": "端正坐", "forward": "軀幹前傾",
+    "head-forward": "頭前傾", "head-back": "頭後仰",
+    "left-shoulder-up": "左肩高", "right-shoulder-up": "右肩高",
+    "tilt-left": "左傾", "tilt-right": "右傾",
+}
+
+
+def condition_label(condition: str, angle: float | None = None) -> str:
+    """「右傾 30°」這種寫法。不認得的條件照原名。"""
+    label = _LABELS.get(condition, condition)
+    return label if angle is None else f"{label} {angle:g}°"
+
+
 def is_tilt(condition: str) -> bool:
     """側傾條件：tilt-left、tilt-right。"""
     return condition in ("tilt-left", "tilt-right")
@@ -329,6 +344,8 @@ class SegmentReview:
     retaken: bool = False
     # θ_KA（扣基準）的平均。基準沒有這一項、或髖一直被擋住時是 None。
     theta_ka_deg: float | None = None
+    # θ_sym（扣基準）的平均，當場檢查側傾有沒有彎錯邊用。
+    theta_sym_deg: float | None = None
     # 方位角差要不要拿來判轉身。趟 5（表4）是刻意搬動相機，差多少都不算轉身。
     turn_checked: bool = True
 
@@ -373,7 +390,8 @@ def review(recordings, baseline=None) -> list[SegmentReview]:
         out.append(SegmentReview(
             condition=r.condition, trial=r.trial,
             theta_ca_deg=r.session.mean_ca,
-            theta_ka_deg=r.session.mean_ka, usable=r.usable,
+            theta_ka_deg=r.session.mean_ka,
+            theta_sym_deg=r.session.mean_sym, usable=r.usable,
             frames=r.frames, rejection_rate=r.rejection_rate,
             turned_deg=_turned(r, reference),
             camera_lost=r.camera_lost is not None,

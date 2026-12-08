@@ -53,7 +53,7 @@ python posture.py run-plan --subject <代號>          # 照 plans/selftest.json
 python posture.py subjects                           # 不開相機：每個人每一趟做到哪、下一步打什麼
 ```
 
-`run-plan` 把幾趟 `study` 串起來，每段量完當場檢查（略過率、轉身、基準品質），沒過就問要不要重量；量角器讀數與桌高是必填。預設計畫檔 `plans/selftest.json` 有四趟：
+`run-plan` 把幾趟 `study` 串起來，每段量完當場檢查（略過率、轉身、基準品質、側傾有沒有彎錯邊），沒過就問要不要重量；量角器讀數與桌高是必填。預設計畫檔 `plans/selftest.json` 有四趟：
 
 | 趟 | 內容 |
 |---|---|
@@ -111,7 +111,7 @@ pip install -r requirements.txt
 python -m pytest tests/ -v
 ```
 
-1176 個測試（2026-12-07），全部使用合成資料，不需要相機或 GPU。另外跑 `python -m pyflakes posture.py src/*/*.py tests/*.py`。
+1179 個測試（2026-12-08），全部使用合成資料，不需要相機或 GPU。另外跑 `python -m pyflakes posture.py src/*/*.py tests/*.py`。
 
 標定準確度的驗證方式如下：給定一組已知的相機內參與基線長度，用單應變換把正面棋盤格圖合成為該相機在特定姿態下拍到的畫面，輸入標定演算法，再檢查還原出來的參數與真值相差多少。這在數學上嚴格等價：標定板是平面，`Z=0` 讓投影方程式退化成單應變換。三角測量的測試改用 `cv2.projectPoints` 直接投影已知3D點（單應變換的前提是共平面，而三角測量要驗證非共平面的點），合成資料下還原誤差 0.000mm。
 

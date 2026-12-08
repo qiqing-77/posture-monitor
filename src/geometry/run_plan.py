@@ -26,7 +26,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .baseline import REJECTION_LIMIT
-from .study import DESK_LEVELS, TURN_LIMIT_DEG, UPRIGHT, is_natural, is_tilt
+from .study import (DESK_LEVELS, TURN_LIMIT_DEG, UPRIGHT, condition_label,
+                    is_natural, is_tilt)
+from .trips import TILT_SIGN
 
 # 取完基準接著量的那段端正坐，扣基準後的 θ_CA 超過這麼多度就建議重取基準。
 # 文件 09「下次量測前」與自測手冊第四節的規則（設計值，沒有實機依據）。
@@ -40,6 +42,10 @@ ORDER_A = "A"
 # 一段最多當場重量幾次。重量一次還是不過，多半是受試者或架設的問題，
 # 再量也只是讓下一位受試者等，記下來交給事後判讀。
 MAX_REDO_PER_SEGMENT = 1
+
+# 側傾段的 θ_sym 往反方向超過這麼多度就當作彎錯邊。3° 是設計值：2026-12-08
+# 一位受試者側傾 B 兩段左右做反（約 +6°、−7°），當場沒有任何提示。
+WRONG_SIDE_MIN_DEG = 3.0
 
 
 @dataclass(frozen=True)
@@ -379,6 +385,12 @@ def check_segment(review, *, first_upright_after_baseline: bool) -> SegmentCheck
         problems.append(f"方位角和參考差 {review.turned_deg:+.0f}°，超過 "
                         f"{TURN_LIMIT_DEG:.0f}°，受試者轉身了。"
                         "重量前提醒他臉和肩膀朝前、盯著牆上的點")
+    sign = TILT_SIGN.get(review.condition)
+    if (sign is not None and review.theta_sym_deg is not None
+            and sign * review.theta_sym_deg < -WRONG_SIDE_MIN_DEG):
+        problems.append(f"這段應該是{condition_label(review.condition)}，但 θ_sym "
+                        f"{review.theta_sym_deg:+.1f}° 是另一邊的方向，看起來彎錯邊了。"
+                        "請對照畫面上的左右（受試者自己的左右）再量一次")
     retake = False
     if (first_upright_after_baseline and review.condition == UPRIGHT
             and review.theta_ca_deg is not None

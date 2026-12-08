@@ -98,7 +98,7 @@ def test_redoing_trip_1_does_not_record_natural_again(tmp_path, monkeypatch, cap
         "upright-2.csv", "head-forward-2.csv", "forward-2.csv", "upright-3.csv"]
     out = capsys.readouterr().out
     assert "已經量過自然坐" in out and "這次不打字" in out
-    assert "段落：取基準 → upright" in out
+    assert "照這個順序做：取基準 → 端正坐" in out
 
 
 def test_a_new_subject_still_records_natural_first(tmp_path, monkeypatch, capsys):

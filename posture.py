@@ -2669,10 +2669,10 @@ def build_parser() -> argparse.ArgumentParser:
                                 "分析用實際算出的方位角")
             p.add_argument("--seconds", type=float, default=30.0,
                            help="取基準的取樣長度")
-            p.add_argument("--seconds-each", type=float, default=90.0,
+            p.add_argument("--seconds-each", type=float, default=60.0,
                            help="每一種姿勢量多久。固定秒數比 Ctrl-C 好，"
                                 "段落短受試者才不會忘記維持姿勢")
-            p.add_argument("--countdown", type=int, default=15,
+            p.add_argument("--countdown", type=int, default=5,
                            help="每一段開始前的倒數秒數，讓受試者坐定。"
                                 "實測 3 秒與 20 秒的基準誤差差了 3.5 倍")
             p.add_argument("--out-dir", type=Path, default=Path("data/sessions"),

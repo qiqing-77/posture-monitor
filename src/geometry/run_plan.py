@@ -378,27 +378,26 @@ def check_segment(review, *, first_upright_after_baseline: bool) -> SegmentCheck
         return SegmentCheck(())
     problems = []
     if review.too_many_rejected:
-        problems.append(f"略過率 {review.rejection_rate * 100:.0f}%，"
-                        f"超過 {REJECTION_LIMIT * 100:.0f}%。"
-                        "請受試者把肩膀打開、上身不要轉，頭髮不要蓋住耳朵")
+        problems.append(f"略過率 {review.rejection_rate * 100:.0f}%"
+                        f"（上限 {REJECTION_LIMIT * 100:.0f}%）。"
+                        "請受試者肩膀打開、上身別轉、頭髮別蓋耳朵")
     if review.turned_too_far:
-        problems.append(f"方位角和參考差 {review.turned_deg:+.0f}°，超過 "
-                        f"{TURN_LIMIT_DEG:.0f}°，受試者轉身了。"
-                        "重量前提醒他臉和肩膀朝前、盯著牆上的點")
+        problems.append(f"轉身 {review.turned_deg:+.0f}°"
+                        f"（上限 {TURN_LIMIT_DEG:.0f}°）。提醒臉和肩膀朝前")
     sign = TILT_SIGN.get(review.condition)
     if (sign is not None and review.theta_sym_deg is not None
             and sign * review.theta_sym_deg < -WRONG_SIDE_MIN_DEG):
-        problems.append(f"這段應該是{condition_label(review.condition)}，但 θ_sym "
-                        f"{review.theta_sym_deg:+.1f}° 是另一邊的方向，看起來彎錯邊了。"
-                        "請對照畫面上的左右（受試者自己的左右）再量一次")
+        expected = "正" if sign > 0 else "負"
+        problems.append(f"彎錯邊：{condition_label(review.condition)}的 θ_sym 應為{expected}，"
+                        f"量到 {review.theta_sym_deg:+.1f}°。照受試者自己的左右重做")
     retake = False
     if (first_upright_after_baseline and review.condition == UPRIGHT
             and review.theta_ca_deg is not None
             and abs(review.theta_ca_deg) > BASELINE_UPRIGHT_LIMIT_DEG):
         retake = True
-        problems.append(f"這段端正坐和剛取的基準差 {review.theta_ca_deg:+.1f}°，"
-                        f"超過 {BASELINE_UPRIGHT_LIMIT_DEG:.0f}°，這份基準不可靠。"
-                        "建議重取基準再量一次這段（受試者不用起身）")
+        problems.append(f"端正坐離基準 {review.theta_ca_deg:+.1f}°"
+                        f"（上限 {BASELINE_UPRIGHT_LIMIT_DEG:.0f}°），基準不可靠。"
+                        "建議重取基準再量（不用起身）")
     return SegmentCheck(tuple(problems), retake)
 
 

@@ -42,6 +42,6 @@ def test_the_preview_instruction_names_the_side_and_angle():
 def test_the_operator_prompt_is_printed_even_with_a_preview(capsys):
     """終端機的段落標題給操作者看，不能因為開了預覽視窗就不印。"""
     import posture
-    posture._prompt(">>> 這一段：右傾 30° <<<", False,
+    posture._prompt("── 第 2 段／共 3 段　右傾 30°　60 秒 ──", False,
                     instruction=("右傾", "tilt right"))
     assert "右傾 30°" in capsys.readouterr().out

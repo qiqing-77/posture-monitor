@@ -174,7 +174,7 @@ def study_summary_lines(segments, subject: str, log_paths) -> list[str]:
         if any(seg.turned_too_far for seg in bad):
             lines.append(f"方位角比取基準時漂了 {TURN_LIMIT_DEG:.0f}° 以上的段落，"
                          "受試者轉身了，扣基準之後的角度不能用。"
-                         "重量之前提醒他全程盯著牆上那個點。")
+                         "重量之前提醒他全程看正前方。")
         lines.append("建議重量："
                      + "、".join(f"{seg.condition} #{seg.trial}" for seg in bad)
                      + "。重量就整趟重跑，只補一段的話基準不是同一份")

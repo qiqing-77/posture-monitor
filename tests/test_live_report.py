@@ -190,7 +190,7 @@ def test_the_two_reasons_to_redo_are_explained_separately():
         [_segment(rejection_rate=0.31), _segment("head-forward", 1, turned_deg=28.0)],
         "chenyue", [None, None])
     assert any("代表性有限" in line for line in lines)
-    assert any("盯著牆上那個點" in line for line in lines)
+    assert any("全程看正前方" in line for line in lines)
     assert any("upright #1、head-forward #1" in line for line in lines)
 
 

@@ -375,7 +375,7 @@ def test_the_new_briefs_exist_and_carry_no_markdown():
         assert brief != generic
         for mark in ("**", "__", "`"):
             assert mark not in brief
-    assert "抄寫" in condition_brief("natural")
+    assert "打字" in condition_brief("natural")
     assert "不要轉身" in condition_brief("tilt-left")
     assert condition_brief("tilt-left").startswith("請把上半身往左")
     assert condition_brief("tilt-right").startswith("請把上半身往右")

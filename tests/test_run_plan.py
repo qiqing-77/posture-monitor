@@ -478,7 +478,7 @@ def test_the_operator_can_decline_a_redo(tmp_path, monkeypatch, capsys):
     _patch(monkeypatch, studio, answers)
     posture._run_plan(_plan_args(tmp_path))
     assert [r[0] for r in studio.records].count("head-forward-1.csv") == 1
-    assert "不重量，記下來" in capsys.readouterr().out
+    assert "不重量，留給事後判讀" in capsys.readouterr().out
 
 
 def test_a_wrong_offset_can_be_corrected_before_anything_runs(tmp_path, monkeypatch):

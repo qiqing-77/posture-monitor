@@ -107,7 +107,7 @@ def test_an_unnamed_condition_still_gets_something_usable():
     """姿勢種類還沒定案，程式不該把清單釘死。"""
     brief = condition_brief("slouch")
     assert "slouch" in brief
-    assert "固定點" in brief
+    assert "正前方" in brief
 
 
 # ---- 流程 --------------------------------------------------------------

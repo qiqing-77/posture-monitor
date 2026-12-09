@@ -990,7 +990,7 @@ def _prompt(message: str, interactive: bool = True, *, display=NO_DISPLAY,
         _preview(display, cap, args, instruction)
     if interactive:
         try:
-            input("  畫面確認後按 Enter 開始…" if instruction else "  坐定之後按 Enter 開始…")
+            input("  坐定後按 Enter ")
         except (EOFError, OSError):
             # stdin 關掉、被導向、或在 nohup 底下都讀不到，那時候要直接往下走
             # 而不是當掉。OSError 也要接：管線與 pytest 給的是這一個。
@@ -1006,14 +1006,16 @@ def _study_instruction(condition: str, *, baseline: bool = False,
     """
     if baseline:
         return ("取個人基準：" + condition_brief("upright"),
-                "Personal baseline: sit upright, face the fixed point, and do not watch the screen.")
+                "Personal baseline: sit upright, look straight ahead, and do not watch the screen.")
     name = condition.replace("-", " ")
     if target is not None:
         name += f" {target:g} deg"
     zh = condition_brief(condition)
     if label:
         zh = f"這一段：{label}。{zh}"
-    return (zh, f"Hold the {name} posture, face the fixed point, and do not watch the screen.")
+    if is_tilt(condition):
+        return (zh, f"Hold the {name} posture and look straight ahead.")
+    return (zh, f"Hold the {name} posture, look straight ahead, and do not watch the screen.")
 
 
 def _run_study(args) -> None:
@@ -1076,6 +1078,8 @@ def _study_trip(engine, calib, cap, args, display=NO_DISPLAY, check=None,
     reopens = 0
     baseline = None
     queue = _study_queue(before, conditions)
+    total = len(queue)
+    started = set()
     first_upright_seen = False
     given_cap = cap
     try:
@@ -1087,7 +1091,9 @@ def _study_trip(engine, calib, cap, args, display=NO_DISPLAY, check=None,
             recording = _study_one(
                 engine, calib, cap, args, None if is_before else baseline,
                 condition, root, display, before=is_before,
-                trip=trip, segment_index=index, tilt_index=tilt_index)
+                trip=trip, segment_index=index, tilt_index=tilt_index,
+                segment_total=total, redo=item in started)
+            started.add(item)
             recordings.append(recording)
             if recording.camera_lost is None:
                 if check is None:
@@ -1250,9 +1256,9 @@ def _study_baseline(engine, calib, cap, args, root: Path, display=NO_DISPLAY):
     target = baseline_path(root, args.subject)
     while True:
         instruction = _study_instruction("upright", baseline=True)
-        _prompt(f"接下來要取 {args.subject} 的個人基準，取樣 {args.seconds:.0f} 秒。\n"
+        _prompt(f"── 取基準　{args.subject}　{args.seconds:.0f} 秒 ──\n"
                 + condition_brief("upright")
-                + "\n  取完之後不要起身，會直接接著量測。",
+                + "\n取完不要起身，直接接著量。",
                 not args.no_prompt, display=display, cap=cap, args=args,
                 instruction=instruction)
         _countdown(args.countdown, display=display, cap=cap, args=args,
@@ -1288,11 +1294,13 @@ def _ask_yes(question: str) -> bool:
 
 def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
                display=NO_DISPLAY, before: bool = False, trip=None,
-               segment_index: int = 0, tilt_index: int | None = None):
+               segment_index: int = 0, tilt_index: int | None = None,
+               segment_total: int | None = None, redo: bool = False):
     """量一種姿勢。
 
     before=True 是取基準之前的段落：不扣基準、標頭不記基準檔，開始前也要倒數。
     剛坐下的十幾秒人還在調整，這條規則與取基準的倒數相同。
+    segment_total 是這一趟共幾段，redo 是同一段重量；兩個都只影響標題。
     """
     trial = next_trial(root, args.subject, condition)
     csv_path, shots_dir = session_paths(root, args.subject, condition, trial)
@@ -1301,10 +1309,10 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
             and tilt_index < len(trip.target_angles)):
         target = trip.target_angles[tilt_index]
     label = condition_label(condition, target)
-    head = (f">>> 這一段：{label} <<<\n"
-            f"接下來量「{condition}」第 {trial} 次，{args.seconds_each:.0f} 秒。")
-    if before:
-        head += "這一段在取基準之前，不扣基準。"
+    where = (f"第 {segment_index + 1} 段／共 {segment_total} 段　"
+             if segment_total else "")
+    note = ("（基準前）" if before else "") + ("（重量）" if redo else "")
+    head = f"── {where}{label}　{args.seconds_each:.0f} 秒{note} ──"
     instruction = _study_instruction(condition, label=label, target=target)
     _prompt(head + "\n" + condition_brief(condition), not args.no_prompt,
             display=display, cap=cap, args=args, instruction=instruction)
@@ -1881,16 +1889,16 @@ def _plan_header(plan, trip, n: int, group: str | None = None,
         lines.append(f"  順序：{group} 組")
     lines.append(bar)
     if trip.setup:
-        lines += ["", "【操作者先做】", trip.setup]
+        lines += ["", "操作者先做：", trip.setup]
     if trip.subject_does:
-        lines += ["", "【告訴受試者】"]
+        lines += ["", "告訴受試者："]
         if natural_skipped:
             # 計畫檔的說明寫的是第一次量的情況，打字那一項這次不適用。
             lines.append("（這位量過自然坐了，這次不打字：下面講打字的那一項跳過，"
-                         "每一段都看牆上的標記。）")
+                         "每一段都看正前方。）")
         lines.append(trip.subject_does)
     if trip.tilts:
-        lines += ["", "【側傾】每一段開始前與量完都要用量角器量，程式會問，一定要輸入數字。"]
+        lines += ["", "側傾：每一段開始前與量完都要用量角器量，程式會問，要輸入數字。"]
     return lines
 
 
@@ -1936,17 +1944,17 @@ def _plan_checker(args):
         # 重量時舊檔搬走，編號會沿用，所以 (條件, 編號) 認得出是同一段。
         key = (recording.condition, recording.trial)
         if redo_counts.get(key, 0) >= MAX_REDO_PER_SEGMENT:
-            print("  這一段已經重量過，不再重量，記下來交給事後判讀", flush=True)
+            print("  這一段已經重量過，不再重量，留給事後判讀", flush=True)
             return "keep"
         question = ("要重取基準並重量這一段嗎？（受試者不用起身）"
                     if result.retake_baseline else "要重量這一段嗎？")
         if not _ask_yes(question):
-            print("  不重量，記下來交給事後判讀", flush=True)
+            print("  不重量，留給事後判讀", flush=True)
             return "keep"
         redo_counts[key] = redo_counts.get(key, 0) + 1
         if recording.log_path is not None:
             moved = discard_segment(recording.log_path, args.out_dir, args.subject)
-            print(f"  原本那份搬到 {moved}，不會被算進分析", flush=True)
+            print(f"  舊檔移到 {moved}", flush=True)
         return "rebaseline" if result.retake_baseline else "redo"
 
     return check

@@ -88,7 +88,7 @@ def main() -> None:
     sub = parser.add_subparsers(dest="mode", required=True)
 
     bench_p = sub.add_parser("benchmark", help="單相機/多相機延遲基準測試")
-    bench_p.add_argument("--precision", choices=["fp32", "fp16"], default="fp16")
+    bench_p.add_argument("--precision", choices=["fp32", "fp16"], default="fp32")
     bench_p.add_argument("--device", choices=["cuda", "cpu"], default="cuda",
         help="cuda 或 cpu。Jetson 的 PyTorch 還沒弄好時，先用 cpu 搭配 --precision fp32 驗證流程，這個模型本來就是為 CPU 設計的")
     bench_p.add_argument(

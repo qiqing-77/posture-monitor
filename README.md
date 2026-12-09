@@ -729,15 +729,13 @@ tests/
 
 ## 待確認的假設
 
-最初寫程式時手邊沒有硬體，只能照上游原始碼假設。標定、fp32 推論、權重載入與關鍵點解析後來都已在 Jetson 上確認（見下面「已在實機確認的項目」），仍開著的只有 fp16／TensorRT 路徑與一個架設條件。
+最初寫程式時手邊沒有硬體，只能照上游原始碼假設。標定、fp32 推論、權重載入與關鍵點解析後來都已在 Jetson 上確認（見下面「已在實機確認的項目」），仍開著的只有一個架設條件。fp16／TensorRT 不在範圍內。
 
 | 假設 | 狀態 | 假設有誤時要修改的位置 |
 |---|---|---|
-| `torch2trt` 的 `fp16_mode` 參數、`TRTModule` 的存取方式 | 未驗證：實機沒裝 torch2trt，fp16 路徑從未執行 | `pose/engine.py` 的 `_build_or_load_trt` |
-| `--rmse-threshold-px` 3.0（fp16 與 fp32 的關鍵點差） | 未驗證：只有 fp16 比對會用到，經驗值 | `pose/cli.py` 的 `compare-precision` |
 | 相機大致水平、無明顯翻滾角 | 間接支持，未直接量測：端正坐 θ_sym 跨 46 段平均 0.01°，沒有系統性偏移 | `geometry/posture_angles.py`；架設明顯傾斜會讓角度產生系統性偏移 |
 
-fp16 不影響現有量測結果，量測全部走 fp32（單幀約 124ms）。
+fp16／TensorRT 未啟用：實機沒裝 torch2trt，`pose/engine.py` 的 `_build_or_load_trt`、`compare-precision` 與 `--rmse-threshold-px` 都沒跑過，不排時程。所有指令的 `--precision` 預設都是 fp32，量測全走 fp32（單幀約 124ms）。
 
 ### 已在實機確認的項目
 

@@ -52,7 +52,7 @@ class LightweightOpenPoseEngine:
     def __init__(
         self,
         paths: LightweightOpenPoseModelPaths,
-        precision: str = "fp16",
+        precision: str = "fp32",
         device: str = "cuda",
         input_height: int = DEFAULT_INPUT_HEIGHT,
         stride: int = DEFAULT_STRIDE,

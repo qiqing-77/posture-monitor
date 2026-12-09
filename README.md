@@ -47,6 +47,8 @@ python posture.py monitor --subject demo --display                            # 
 
 在 repo 根目錄執行 `python ui.py` 開啟桌面控制台（tkinter，介面是英文）。它可以跑上機前檢查、即時監測和依計畫檔的引導量測，做法是組出 `posture.py` 的子指令再執行，量測參數與資料格式都和直接打指令相同。正式量測一樣先跑 preflight，再用假名代號開始。
 
+子程序的輸出顯示在視窗下方的 Run output，進度那一行（以 `\r` 原地更新的）蓋在同一行，不會一幀一行。`run-plan` 的提問（桌面減手肘、量角器、「坐定後按 Enter」）在輸出下方的 **Answer** 欄輸入，按 Enter 或 Send 送出。**Stop safely** 在 Windows 上送 Ctrl+Break，`posture.py` 會當成 Ctrl-C 處理，這一段的資料照常收尾；8 秒內沒結束就直接終止。子程序還在跑時關視窗會先問，確認後先停它再關，不讓相機一直被佔著。
+
 控制台的 **View participant progress** 讀 `python posture.py subjects --json` 的輸出，把每位受試者的每一趟標成完成、未完成、建議重量或未開始，判定規則和 `subjects` 相同。
 
 `run-plan` 加 `--display` 時（控制台預設會加），等待與倒數期間視窗顯示相機小預覽和這一段的指示，量測中只顯示指示、不顯示角度；段落標題（做哪一邊、幾度）照樣印在終端機給操作者看。
@@ -119,7 +121,7 @@ pip install -r requirements.txt
 python -m pytest tests/ -v
 ```
 
-1187 個測試（2026-12-09），全部使用合成資料，不需要相機或 GPU。另外跑 `python -m pyflakes posture.py src/*/*.py tests/*.py`。
+1233 個測試（2026-12-09），全部使用合成資料，不需要相機或 GPU。控制台面板的測試需要能開 Tk 視窗，沒有圖形環境時會自動略過。另外跑 `python -m pyflakes posture.py src/*/*.py tests/*.py`。
 
 標定準確度的驗證方式如下：給定一組已知的相機內參與基線長度，用單應變換把正面棋盤格圖合成為該相機在特定姿態下拍到的畫面，輸入標定演算法，再檢查還原出來的參數與真值相差多少。這在數學上嚴格等價：標定板是平面，`Z=0` 讓投影方程式退化成單應變換。三角測量的測試改用 `cv2.projectPoints` 直接投影已知3D點（單應變換的前提是共平面，而三角測量要驗證非共平面的點），合成資料下還原誤差 0.000mm。
 
@@ -554,7 +556,7 @@ python posture.py live --baseline data/baselines/demo.json   --log data/sessions
 
 ### 逐幀記錄
 
-既有的檔案不會被蓋掉，要覆蓋得加 `--overwrite`；基準檔同理，而且 `--out` 的預設檔名跟著 `--subject` 走，連續替幾個人取基準時不會互相覆蓋。輸出路徑在開相機之前就檢查。基準要請人坐著不動半分鐘，量測一次要二十分鐘，等做完才發現檔名撞到，浪費的是受試者的時間。
+既有的檔案不會被蓋掉，要覆蓋得加 `--overwrite`；基準檔同理，而且 `--out` 的預設檔名跟著 `--subject` 走，連續替幾個人取基準時不會互相覆蓋。輸出路徑在開相機之前就檢查。`--subject` 會變成資料夾名稱，`study`、`baseline`、`live`、`monitor` 在開相機之前擋掉空白、`.`、`..` 與 `/ \ : * ? " < > |`（`run-plan` 規則更嚴，只收英數、底線、連字號）。基準要請人坐著不動半分鐘，量測一次要二十分鐘，等做完才發現檔名撞到，浪費的是受試者的時間。
 
 `--log` 把每一幀寫成 CSV，**包含被略過的幀**。略過率本身就是結果的一部分（偵測在什麼條件下會失效），而且只記成功的幀會讓事後分析看不出資料有多少缺口。原始角度與扣除基準後的角度都記，基準日後重取時才能重算。
 
@@ -718,12 +720,18 @@ src/geometry/
   live_report.py         量測當下與段落結束印給人看的文字
   scale_check.py         拿標定板驗證「算出來的 mm 是真的 mm」
   terminal.py            終端機顯示寬度（中日韓字元佔兩欄）、值與誤差的寫法
+src/cli/
+  parser.py              整套命令列的選項（相機、模型、視窗三組選項各寫一處，共用）
 src/view/
+  console.py             桌面控制台輸出視窗的文字處理（`\r` 原地更新、不依賴 tkinter）
+  launcher.py            控制台要交給 posture.py 的 argv 與子程序環境（UTF-8、不緩衝）
+  progress.py            受試者進度視窗（背景讀取 `subjects --json`）
   live_view.py           一幀要畫的所有東西收成一個值（只用numpy）
   overlay.py             骨架、判定線、狀態面板的繪製（cv2）
   text.py                中日韓字型的文字繪製，找不到字型就退回英文
   window.py              視窗與按鍵，沒有顯示器時整個退化成不開窗
-posture.py               端到端 CLI，子指令見「所有子指令」
+posture.py               端到端 CLI 的執行流程，子指令見「所有子指令」
+ui.py                    桌面控制台（tkinter）
 plans/selftest.json      run-plan 的計畫檔：四趟的段落、秒數、倒數、B 組順序
 tests/
   synthetic.py           合成測試影像（棋盤格標定）
@@ -731,7 +739,7 @@ tests/
   geometry_synthetic.py  合成雙目標定＋3D點投影（三角測量）
   pose_fakes.py          假引擎，讓pose模組的測試不需要GPU
   view_fakes.py          假畫面與假關鍵點，疊圖測試不需要顯示器
-  monitor_fakes.py       假時鐘與假按鍵，狀態機測試不需要視窗
+  monitor_fakes.py       假量測與假基準，狀態機與判定的測試共用，不需要視窗
   posture_loader.py      把根目錄的 posture.py 當模組載進來
 ```
 

@@ -6,12 +6,30 @@
 """
 from __future__ import annotations
 
+import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 
 Mode = Literal["monitor", "preflight", "run-plan"]
+
+# 與 posture.py 的 run-plan 同一條規則（`_SUBJECT_PATTERN`）。在視窗階段先擋，
+# 操作者看到的是對話框，不是子程序結束後輸出裡的一行。
+_SUBJECT = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def child_environment() -> dict[str, str]:
+    """交給 posture.py 子程序的環境變數。
+
+    - `PYTHONUTF8`：Windows 上接到管線的 Python 用系統碼頁輸出，繁體中文 Windows
+      是 cp950，英文 Windows 是 cp1252，前者中文全亂，後者第一個中文字就
+      `UnicodeEncodeError`。控制台那邊固定用 UTF-8 解，這邊就要固定用 UTF-8 寫。
+    - `PYTHONUNBUFFERED`：沒換行的提示（`input()` 的問題）與逐幀進度不立刻送出
+      的話，視窗上要等很久才看得到，操作者不知道程式在等他回答。
+    """
+    return {**os.environ, "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"}
 
 
 @dataclass(frozen=True)
@@ -35,6 +53,8 @@ def validate(request: LaunchRequest) -> str | None:
     if request.mode == "run-plan":
         if not request.subject.strip():
             return "引導量測需要受試者代號，例如 P01。"
+        if not _SUBJECT.fullmatch(request.subject.strip()):
+            return "受試者代號只能用英文、數字、底線與連字號，例如 P01。"
         if not request.plan.is_file():
             return f"找不到計畫檔：{request.plan}"
     return None

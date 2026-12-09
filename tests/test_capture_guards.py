@@ -373,3 +373,49 @@ def test_a_failed_second_camera_releases_the_first(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError):
         capture.capture_stereo(0, 1, tmp_path / "l", tmp_path / "r", SPEC, target_count=1)
     assert "l" in released
+
+
+# ---- 單一裝置：右眼資料夾與第一張讀取失敗 -------------------------------
+
+@pytest.mark.parametrize("name,args", [
+    ("capture_stereo_single_device", (SPEC,)),
+    ("capture_stereo_charuco_single_device", (BOARD_SPEC,)),
+])
+def test_single_device_refuses_when_only_the_left_folder_is_complete(
+        tmp_path, forbid_camera, name, args):
+    """只看左邊的話，右邊殘缺或殘留舊影像會被默默沿用，不同時間的左右影像
+    會被標定當成立體對。"""
+    left, right = tmp_path / "left", tmp_path / "right"
+    _fill_with_images(left, 20)
+    _fill_with_images(right, 3)
+    with pytest.raises(RuntimeError, match="左右要成對"):
+        getattr(capture, name)(1, left, right, *args, target_count=20)
+
+
+class _DeadCamera:
+    """開得起來，但第一張就讀不到。"""
+
+    def __init__(self):
+        self.released = False
+
+    def isOpened(self):
+        return True
+
+    def read(self):
+        return False, None
+
+    def release(self):
+        self.released = True
+
+
+@pytest.mark.parametrize("name,args", [
+    ("capture_stereo_single_device", (SPEC,)),
+    ("capture_stereo_charuco_single_device", (BOARD_SPEC,)),
+])
+def test_single_device_releases_the_camera_when_the_first_read_fails(
+        tmp_path, monkeypatch, name, args):
+    camera = _DeadCamera()
+    monkeypatch.setattr(capture, "open_camera", lambda *a, **k: camera)
+    with pytest.raises(RuntimeError, match="讀取相機影格失敗"):
+        getattr(capture, name)(1, tmp_path / "l", tmp_path / "r", *args, target_count=20)
+    assert camera.released

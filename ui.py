@@ -7,6 +7,7 @@ run-plan 都仍由 ``posture.py`` 執行，因此資料格式與量測規則不�
 """
 from __future__ import annotations
 
+import codecs
 import os
 from pathlib import Path
 import queue
@@ -20,8 +21,15 @@ from tkinter import filedialog, messagebox, ttk
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from view.launcher import LaunchRequest, command_for, validate  # noqa: E402
+from view.console import terminal_ops  # noqa: E402
+from view.launcher import (LaunchRequest, child_environment,  # noqa: E402
+                           command_for, validate)
 from view.progress import SubjectProgressWindow  # noqa: E402
+
+# 輸出視窗最多留幾行，monitor 跑久了不會愈來愈慢。
+MAX_CONSOLE_LINES = 5000
+# 送出停止訊號之後等多久，還沒結束就直接終止（毫秒）。
+STOP_GRACE_MS = 8000
 
 
 class ControlPanel(ttk.Frame):
@@ -41,8 +49,11 @@ class ControlPanel(ttk.Frame):
         self.subject = tk.StringVar()
         self.plan = tk.StringVar(value="plans/selftest.json")
         self.status = tk.StringVar(value="Ready. Run preflight before a measurement.")
+        self.answer = tk.StringVar()
         self.output: queue.Queue[str | None] = queue.Queue()
-        self.process: subprocess.Popen[str] | None = None
+        self.process: subprocess.Popen[bytes] | None = None
+        self._pending_cr = False
+        self._stop_job: str | None = None
 
         self._build()
         self.after(80, self._drain_output)
@@ -106,6 +117,18 @@ class ControlPanel(ttk.Frame):
         scrollbar.grid(row=0, column=1, sticky="ns")
         self.console.configure(yscrollcommand=scrollbar.set)
 
+        # run-plan 會問桌高、量角器、「坐定後按 Enter」，這些都要能在這裡回答。
+        answer_row = ttk.Frame(console_frame)
+        answer_row.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+        answer_row.columnconfigure(1, weight=1)
+        ttk.Label(answer_row, text="Answer").grid(row=0, column=0, sticky="w", padx=(0, 8))
+        self.answer_entry = ttk.Entry(answer_row, textvariable=self.answer, state="disabled")
+        self.answer_entry.grid(row=0, column=1, sticky="ew")
+        self.answer_entry.bind("<Return>", self._send)
+        self.send_button = ttk.Button(answer_row, text="Send (Enter)", command=self._send,
+                                      state="disabled")
+        self.send_button.grid(row=0, column=2, padx=(8, 0))
+
         footer = ttk.Frame(self)
         footer.grid(row=5, column=0, sticky="ew", pady=(10, 0))
         footer.columnconfigure(0, weight=1)
@@ -158,24 +181,47 @@ class ControlPanel(ttk.Frame):
             return
         argv = [sys.executable, str(ROOT / "posture.py"), *command_for(request)]
         self._append("$ " + subprocess.list2cmdline(argv) + "\n\n")
+        if self._launch(argv):
+            self.status.set(f"Running {mode}…")
+
+    def _launch(self, argv: list[str]) -> bool:
+        """開子程序。stdin 接管線：run-plan 的提問要靠輸入框回答，沒接的話
+        用 pythonw 開時第一個量角器問題就因為讀不到鍵盤而結束。"""
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
         try:
             self.process = subprocess.Popen(
-                argv, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, encoding="utf-8", errors="replace", creationflags=flags,
+                argv, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, env=child_environment(), creationflags=flags,
             )
         except OSError as exc:
             self._append(f"Could not start: {exc}\n")
             self.status.set("Could not start the task.")
-            return
-        self.status.set(f"Running {mode}…")
+            return False
         self.stop_button.configure(state="normal")
+        self.answer_entry.configure(state="normal")
+        self.send_button.configure(state="normal")
+        self.answer_entry.focus_set()
         threading.Thread(target=self._read_output, args=(self.process,), daemon=True).start()
+        return True
 
-    def _read_output(self, process: subprocess.Popen[str]) -> None:
+    def _read_output(self, process: subprocess.Popen[bytes]) -> None:
+        """讀到多少送多少，不等換行。
+
+        `input()` 的提示沒有換行，逐行讀的話要等到使用者回答之後才看得到問題；
+        逐幀進度用 `\\r` 更新，也沒有換行。
+        """
         assert process.stdout is not None
-        for line in process.stdout:
-            self.output.put(line)
+        decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        while True:
+            chunk = process.stdout.read1(4096)
+            if not chunk:
+                break
+            text = decoder.decode(chunk)
+            if text:
+                self.output.put(text)
+        tail = decoder.decode(b"", final=True)
+        if tail:
+            self.output.put(tail)
         code = process.wait()
         self.output.put(f"\nProcess finished with exit code {code}.\n")
         self.output.put(None)
@@ -185,32 +231,99 @@ class ControlPanel(ttk.Frame):
             while True:
                 item = self.output.get_nowait()
                 if item is None:
-                    self.process = None
-                    self.stop_button.configure(state="disabled")
-                    self.status.set("Ready.")
+                    self._finished()
                 else:
                     self._append(item)
         except queue.Empty:
             pass
         self.after(80, self._drain_output)
 
+    def _finished(self) -> None:
+        self.process = None
+        if self._stop_job is not None:
+            self.after_cancel(self._stop_job)
+            self._stop_job = None
+        self.stop_button.configure(state="disabled")
+        self.answer_entry.configure(state="disabled")
+        self.send_button.configure(state="disabled")
+        self.status.set("Ready.")
+
     def _append(self, text: str) -> None:
+        """照終端機的方式畫：`\\r` 蓋掉目前這一行，不是另開一行。"""
+        ops, self._pending_cr = terminal_ops(text, self._pending_cr)
         self.console.configure(state="normal")
-        self.console.insert("end", text)
+        for kind, value in ops:
+            if kind == "newline":
+                self.console.insert("end", "\n")
+                continue
+            if kind == "overwrite":
+                self.console.delete("end-1c linestart", "end-1c")
+            self.console.insert("end", value)
+        lines = int(self.console.index("end-1c").split(".")[0])
+        if lines > MAX_CONSOLE_LINES:
+            self.console.delete("1.0", f"{lines - MAX_CONSOLE_LINES}.0")
         self.console.see("end")
         self.console.configure(state="disabled")
 
+    def _send(self, _event=None) -> None:
+        """把輸入框的字送給子程序，當作在終端機打了一行。"""
+        process = self.process
+        if process is None or process.poll() is not None or process.stdin is None:
+            return
+        text = self.answer.get()
+        self.answer.set("")
+        self._append(text + "\n")                  # 終端機會回顯，這裡也要
+        try:
+            process.stdin.write((text + "\n").encode("utf-8"))
+            process.stdin.flush()
+        except OSError as exc:
+            self._append(f"Could not send the answer: {exc}\n")
+
     def _stop(self) -> None:
-        if self.process is None or self.process.poll() is not None:
+        process = self.process
+        if process is None or process.poll() is not None:
             return
         self.status.set("Stopping…")
         try:
             if os.name == "nt":
-                self.process.send_signal(signal.CTRL_BREAK_EVENT)
+                process.send_signal(signal.CTRL_BREAK_EVENT)
             else:
-                self.process.send_signal(signal.SIGINT)
+                process.send_signal(signal.SIGINT)
         except OSError as exc:
-            self._append(f"Could not send stop signal: {exc}\n")
+            # 沒有主控台（例如用 pythonw 開的）就送不出 Ctrl+Break，直接終止。
+            self._append(f"Could not send stop signal ({exc}); terminating.\n")
+            process.terminate()
+            return
+        # posture.py 收到訊號會把這一段的資料收尾；等不到就終止，不讓相機一直被佔著。
+        if self._stop_job is None:
+            self._stop_job = self.after(STOP_GRACE_MS, self._force_stop)
+
+    def _force_stop(self) -> None:
+        self._stop_job = None
+        process = self.process
+        if process is not None and process.poll() is None:
+            self._append("The task did not stop in time; terminating it.\n")
+            process.terminate()
+
+    def close(self) -> None:
+        """關視窗。子程序還在跑的話它還佔著相機，下次開會開不起來，所以先停它。"""
+        process = self.process
+        if process is not None and process.poll() is None:
+            if not messagebox.askyesno(
+                    "Posture Monitor",
+                    "A task is still running and holds the camera.\n"
+                    "Stop it and close the window?", parent=self):
+                return
+            self._stop()
+            self._close_when_stopped(process)
+            return
+        self.winfo_toplevel().destroy()
+
+    def _close_when_stopped(self, process: subprocess.Popen[bytes]) -> None:
+        if process.poll() is None:
+            self.after(200, self._close_when_stopped, process)
+        else:
+            self.winfo_toplevel().destroy()
 
 
 def main() -> None:
@@ -219,7 +332,8 @@ def main() -> None:
     root.minsize(760, 660)
     style = ttk.Style(root)
     style.configure("Title.TLabel", font=("Segoe UI", 18, "bold"))
-    ControlPanel(root)
+    panel = ControlPanel(root)
+    root.protocol("WM_DELETE_WINDOW", panel.close)
     root.mainloop()
 
 

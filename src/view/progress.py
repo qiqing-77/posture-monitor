@@ -9,8 +9,11 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
+
+from .launcher import child_environment
 
 
 _STATUS = {
@@ -25,11 +28,17 @@ def read_progress(project_root: Path, plan: Path,
                   sessions: Path | None = None) -> dict:
     """用現有 CLI 取得進度，保證與 ``python posture.py subjects`` 一致。"""
     sessions = project_root / "data" / "sessions" if sessions is None else sessions
-    result = subprocess.run(
-        [sys.executable, str(project_root / "posture.py"), "subjects", str(plan),
-         "--out-dir", str(sessions), "--json"],
-        cwd=project_root, capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
+    try:
+        result = subprocess.run(
+            [sys.executable, str(project_root / "posture.py"), "subjects", str(plan),
+             "--out-dir", str(sessions), "--json"],
+            cwd=project_root, capture_output=True, text=True, encoding="utf-8",
+            errors="replace",
+            # 子程序輸出的編碼要與這裡解碼的一致，見 child_environment。
+            env=child_environment(),
+        )
+    except OSError as exc:
+        raise RuntimeError(f"Could not run the progress command: {exc}") from exc
     if result.returncode:
         message = result.stderr.strip() or result.stdout.strip() or "Could not read participant progress."
         raise RuntimeError(message)
@@ -46,6 +55,8 @@ class SubjectProgressWindow(tk.Toplevel):
         super().__init__(parent)
         self.project_root = project_root
         self.plan = plan
+        self._loading = False
+        self._outcome: tuple[str, object] | None = None
         self.title("Participant progress")
         self.minsize(900, 430)
         self.columnconfigure(0, weight=1)
@@ -80,11 +91,42 @@ class SubjectProgressWindow(tk.Toplevel):
         self.canvas.itemconfigure(self.grid_window, width=event.width)
 
     def refresh(self) -> None:
-        try:
-            data = read_progress(self.project_root, self.plan)
-        except RuntimeError as exc:
-            messagebox.showerror("Participant progress", str(exc), parent=self)
+        """在背景讀進度，讀完再畫。16 位受試者要分析全部的 CSV，同步讀會讓視窗凍住。"""
+        if self._loading:
             return
+        self._loading = True
+        self._outcome = None
+        self.caption.configure(text="Loading participant progress…")
+        threading.Thread(target=self._load, daemon=True).start()
+        self.after(100, self._poll)
+
+    def _load(self) -> None:
+        # 只放結果，不碰 Tk：Tk 的元件只能在主執行緒操作。
+        try:
+            self._outcome = ("ok", read_progress(self.project_root, self.plan))
+        except Exception as exc:  # noqa: BLE001  任何失敗都要回到畫面上，不能讓執行緒默默死掉
+            self._outcome = ("error", str(exc))
+
+    def _poll(self) -> None:
+        if not self.winfo_exists():
+            return
+        if self._outcome is None:
+            self.after(100, self._poll)
+            return
+        self._loading = False
+        kind, value = self._outcome
+        if kind == "error":
+            self.caption.configure(text="Could not read participant progress.")
+            messagebox.showerror("Participant progress", str(value), parent=self)
+            return
+        try:
+            self._render(value)
+        except (KeyError, TypeError, ValueError) as exc:
+            messagebox.showerror(
+                "Participant progress",
+                f"The progress data was not in the expected format: {exc!r}", parent=self)
+
+    def _render(self, data: dict) -> None:
         for child in self.grid_frame.winfo_children():
             child.destroy()
         subjects = data["subjects"]

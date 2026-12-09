@@ -34,7 +34,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .session_analysis import SessionSummary
+from .session_analysis import SessionSummary, parse_number
 from .study import TURN_LIMIT_DEG, UPRIGHT, is_natural, is_tilt
 from .uncertainty import standard_error
 
@@ -56,13 +56,7 @@ _SIN_45 = math.sin(math.radians(45.0))
 # ---- 中繼資料 ----------------------------------------------------------
 
 def _meta_float(summary: SessionSummary, key: str) -> float | None:
-    value = summary.meta.get(key)
-    if value is None or value.strip() == "":
-        return None
-    try:
-        return float(value)
-    except ValueError:
-        return None
+    return parse_number(summary.meta.get(key))
 
 
 def trip_id(summary: SessionSummary) -> str | None:

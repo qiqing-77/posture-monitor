@@ -41,6 +41,7 @@ from .rating_config import RatingConfig
 from .rating_import import KeyRow, RatingSet
 from .rating_stats import (BOOTSTRAP_REPS, Interval, TwoByTwo, bootstrap, icc2,
                            kappa, kappa_method, mcnemar_exact)
+from .session_analysis import parse_number
 
 METHODS = ("relative", "absolute")
 METHOD_NAMES = {"relative": "相對基準線", "absolute": "絕對標準"}
@@ -122,13 +123,6 @@ def _read_rows(path: Path) -> list[dict]:
     return list(csv.DictReader(lines))
 
 
-def _float(text) -> float | None:
-    try:
-        return float(text) if text not in (None, "") else None
-    except ValueError:
-        return None
-
-
 def relative_call(rows: list[dict], alarm_share: float) -> SystemCall:
     judged = [r.get("posture", "") for r in rows if r.get("posture") in ("超標", "正常")]
     if not judged:
@@ -143,7 +137,7 @@ def absolute_call(rows: list[dict], thresholds: dict, alarm_share: float) -> Sys
         if row.get("usable", "1") != "1":
             continue
         values = [(abs(v), thresholds[c]) for c in thresholds
-                  if (v := _float(row.get(c))) is not None]
+                  if (v := parse_number(row.get(c))) is not None]
         if not values:
             continue
         total += 1

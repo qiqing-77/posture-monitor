@@ -37,7 +37,7 @@ import numpy as np
 from .rating_import import find_rating_files, read_key
 from .rating_pack import PackResult, find_items, write_pack
 from .rating_stats import Interval, bootstrap
-from .session_analysis import correlation, read_rows
+from .session_analysis import correlation, parse_number, read_rows
 from .study import is_tilt
 
 COLUMN = "kinovea_shoulder_deg"
@@ -190,21 +190,11 @@ class Image:
                 else self.condition)
 
 
-def _number(text) -> float | None:
-    if text is None or str(text).strip() == "":
-        return None
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    return value if math.isfinite(value) else None
-
-
 def _signed_protractor(meta: dict[str, str], condition: str) -> float | None:
     """量角器的帶號實測值：往左傾 θ_sym 為正，往右傾為負（與 trips.TiltRow 同號）。
     有開始與結束兩個值時取平均。"""
-    values = [v for v in (_number(meta.get("measured_angle_deg")),
-                          _number(meta.get("measured_end_angle_deg"))) if v is not None]
+    values = [v for v in (parse_number(meta.get("measured_angle_deg")),
+                          parse_number(meta.get("measured_end_angle_deg"))) if v is not None]
     if not values:
         return None
     mean = sum(values) / len(values)
@@ -237,7 +227,7 @@ def match_images(annotated: AnnotationSet, key: dict) -> list[Image]:
             images.append(Image(target=None, reason=loaded, **base))
             continue
         frames, meta = loaded
-        target = _number(meta.get("target_angle_deg"))
+        target = parse_number(meta.get("target_angle_deg"))
         protractor = _signed_protractor(meta, row_key.condition)
         row = frames.get(base["frame"])
         reason, system = "", None
@@ -246,7 +236,7 @@ def match_images(annotated: AnnotationSet, key: dict) -> list[Image]:
         elif str(row.get("usable", "")).strip().lower() not in ("1", "true"):
             reason = "系統那一幀被略過（沒有有效角度）"
         else:
-            system = _number(row.get("theta_sym_deg"))
+            system = parse_number(row.get("theta_sym_deg"))
             if system is None:
                 reason = "系統那一幀沒有 θ_sym"
         images.append(Image(target=target, system=system, protractor=protractor,

@@ -18,7 +18,6 @@ import json
 import math
 import random
 import shutil
-import unicodedata
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -28,6 +27,7 @@ from pathlib import Path
 from .baseline import REJECTION_LIMIT
 from .study import (DESK_LEVELS, TURN_LIMIT_DEG, UPRIGHT, condition_label,
                     is_natural, is_tilt)
+from .terminal import cell, display_width
 from .trips import TILT_SIGN
 
 # 取完基準接著量的那段端正坐，扣基準後的 θ_CA 超過這麼多度就建議重取基準。
@@ -742,14 +742,6 @@ class SubjectRow:
     last_measured: datetime | None = None
 
 
-def _width(text: str) -> int:
-    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
-
-
-def _pad(text: str, width: int) -> str:
-    return text + " " * max(0, width - _width(text))
-
-
 def _trip_state(p: TripProgress) -> str:
     if not p.started:
         return "未做"
@@ -843,9 +835,11 @@ def subjects_text(plan: Plan, rows: Sequence[SubjectRow],
                 f"  {row.subject}  另有略過率偏高或轉身作廢、建議重量的趟：{'、'.join(redo)}"
                 "（重量趟 1 時自然坐會自動略過）")
     if table:
-        widths = [max(_width(r[i]) for r in [header, *table]) for i in range(len(header))]
+        widths = [max(display_width(r[i]) for r in [header, *table])
+                  for i in range(len(header))]
         for r in [header, *table]:
-            lines.append("  ".join(_pad(cell, widths[i]) for i, cell in enumerate(r)).rstrip())
+            lines.append("  ".join(cell(text, widths[i])
+                                   for i, text in enumerate(r)).rstrip())
     if todo_lines:
         lines += ["", "下一步（只補還沒做完的，照打就好）："]
         lines += todo_lines

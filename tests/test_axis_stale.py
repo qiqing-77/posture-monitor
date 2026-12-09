@@ -50,12 +50,12 @@ def test_a_brief_theta_sym_gap_keeps_the_window():
 # ---- GPT 審查 2026-11-22：CSV 解析的邊界 --------------------------------
 
 def test_non_finite_cells_count_as_missing():
-    from geometry.session_analysis import _number
+    from geometry.session_analysis import parse_number
 
     for text in ("nan", "NaN", "inf", "-inf"):
-        assert _number(text) is None, text
-    assert _number("0") == 0.0, "0 是合法的角度，不能當缺值"
-    assert _number("-1.5") == -1.5
+        assert parse_number(text) is None, text
+    assert parse_number("0") == 0.0, "0 是合法的角度，不能當缺值"
+    assert parse_number("-1.5") == -1.5
 
 
 def test_a_legacy_file_with_unequal_column_lengths_does_not_crash():

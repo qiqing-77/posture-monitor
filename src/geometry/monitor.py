@@ -139,6 +139,29 @@ class MonitorState:
                                phase_remaining_s=remaining)
         return self._finish(measurement, now, corrected, reason)
 
+    def miss(self, reason: str, now: float) -> FrameResult:
+        """這一幀根本沒有量測：沒偵測到人、讀不到畫面、左右配不起來。
+
+        這種幀先前不進狀態機，於是 `_misses` 與各軸的缺值計數不動：監測中受試者
+        離開座位，移動平均還留著他離開前的值，回來之後前 N 幀是新舊混在一起，
+        而事後從 CSV 重播時這些幀是 usable=0、視窗早就清了，兩邊的判定對不起來。
+        取基準那段也一樣，沒計進略過率，REJECTION_LIMIT 就低估了。
+        """
+        corrected = (None, None)
+        if self._mode is Mode.MONITORING:
+            return self._monitor(None, corrected, reason)
+        if self._mode is Mode.COLLECTING:
+            self._collector.skip(reason)
+            remaining = self._phase_ends_at - now
+            if remaining <= 0:
+                return self._finish(None, now, corrected, reason)
+            return FrameResult(mode=self._mode, corrected=corrected, reason=reason,
+                               phase_remaining_s=remaining)
+        remaining = (None if self._mode is not Mode.COUNTDOWN
+                     else max(0.0, self._phase_ends_at - now))
+        return FrameResult(mode=self._mode, corrected=corrected, reason=reason,
+                           phase_remaining_s=remaining)
+
     def _finish(self, measurement, now: float, corrected, reason) -> FrameResult:
         """時間到了，這份基準能不能用。"""
         collector, self._collector = self._collector, None
@@ -167,13 +190,17 @@ class MonitorState:
         if warnings:
             notice += f"\n  需要注意：{warnings[0]}"
         # 換了零點就要重算，否則這一幀顯示的是舊零點下的偏移。
-        return FrameResult(mode=self._mode, corrected=self._correct(measurement),
-                           reason=reason, phase_remaining_s=None,
-                           notice=notice, baseline_changed=True)
+        # measurement 是 None 表示時間到的那一幀沒有量測（miss 進來的）。
+        return FrameResult(
+            mode=self._mode,
+            corrected=(None, None) if measurement is None else self._correct(measurement),
+            reason=reason, phase_remaining_s=None,
+            notice=notice, baseline_changed=True)
 
     def _monitor(self, measurement, corrected, reason) -> FrameResult:
-        drop = self.shoulder_drop(measurement)
-        ka = self.trunk_offset(measurement)
+        """measurement 是 None 代表這一幀沒有量測，等同 reason 不是 None。"""
+        drop = None if measurement is None else self.shoulder_drop(measurement)
+        ka = None if measurement is None else self.trunk_offset(measurement)
         if reason is None:
             self._misses = 0
             if corrected[0] is not None:
@@ -215,11 +242,30 @@ class MonitorState:
     # ---- 小工具 --------------------------------------------------------
 
     def _give_up(self, corrected, reason, notice: str) -> FrameResult:
-        self._mode = Mode.WAITING
+        """這一次歸零不採用。
+
+        原本就有基準的話回到監測、沿用它：按 c 重取失敗不該讓判定整場停掉，
+        而且畫面上還照舊顯示扣了基準的角度，操作者看不出判定其實停了。
+        移動平均在倒數與取樣期間沒有更新，是歸零之前的資料，要清掉。
+        """
         self._phase_ends_at = None
         self._collect_started_at = None
+        if self._baseline is None:
+            self._mode = Mode.WAITING
+        else:
+            self._clear_windows()
+            self._misses = 0
+            self._mode = Mode.MONITORING
+            notice += "（先沿用原本的基準繼續監測）"
         return FrameResult(mode=self._mode, corrected=corrected, reason=reason,
                            notice=notice)
+
+    def _clear_windows(self) -> None:
+        self.ca_window.clear()
+        self.sym_window.clear()
+        self.drop_window.clear()
+        self.ka_window.clear()
+        self._axis_misses = {name: MissCounter() for name in _AXES}
 
     def _adopt(self, baseline: PostureBaseline) -> None:
         """換零點就要把移動平均清掉。
@@ -228,11 +274,7 @@ class MonitorState:
         看的正是那個平均。
         """
         self._baseline = baseline
-        self.ca_window.clear()
-        self.sym_window.clear()
-        self.drop_window.clear()
-        self.ka_window.clear()
-        self._axis_misses = {name: MissCounter() for name in _AXES}
+        self._clear_windows()
         self._judge = PostureJudge(margin_factor=self._margin)
         self._judge.watch_shoulder_drop(baseline.shoulder_drop_threshold_mm)
         self._judge.watch_trunk(baseline.trunk_threshold_deg)

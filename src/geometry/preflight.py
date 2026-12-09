@@ -95,7 +95,10 @@ def probe_items(probes: list[FrameProbe]) -> list[Item]:
         + (f"；略過原因：{reasons[0]}" if reasons and fraction < need else ""),
         "看略過原因：深度不合理多半是坐太遠或太近，配對錯多半是耳朵或肩膀被擋住"))
 
-    disparities = [p.angle_disparity_px for p in usable if p.angle_disparity_px is not None]
+    # 要看所有配到人的幀，不能只看可用幀：垂直視差超過上限的幀本來就會被
+    # unusable_reason 擋掉，只看可用幀的話中位數不可能超過上限，檢查永遠過，
+    # 「相機可能被碰過」的建議也就永遠不會出現。
+    disparities = [p.angle_disparity_px for p in matched if p.angle_disparity_px is not None]
     if disparities:
         worst = median(disparities)
         ok = worst <= VERTICAL_DISPARITY_LIMIT_PX

@@ -20,6 +20,7 @@
 from __future__ import annotations
 
 import csv
+import math
 import time
 from datetime import datetime
 from pathlib import Path
@@ -87,8 +88,15 @@ _TRUNK_DY_KEYPOINTS = ("neck", "left_hip", "right_hip")
 
 
 def _number(value, digits: int = 3):
-    """None 一律寫成空字串，不要寫 0，因為 0 是合法的角度值。"""
-    return "" if value is None else round(float(value), digits)
+    """None 一律寫成空字串，不要寫 0，因為 0 是合法的角度值。
+
+    nan 與 inf 也寫成空字串。`pixels` 那一欄早就這樣處理；角度欄先前會把
+    `nan` 原樣寫進去，而不是每個讀的地方都記得把它當缺值。
+    """
+    if value is None:
+        return ""
+    number = float(value)
+    return round(number, digits) if math.isfinite(number) else ""
 
 
 def metadata_lines(
@@ -171,10 +179,15 @@ class MeasurementLog:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         self._file = self._path.open("w", newline="", encoding="utf-8")
         self._writer = csv.writer(self._file)
-        for line in metadata_lines(subject, condition, trial, baseline_file,
-                                   baseline, display, extra):
-            self._file.write(line + "\n")
-        self._writer.writerow(_COLUMNS)
+        try:
+            for line in metadata_lines(subject, condition, trial, baseline_file,
+                                       baseline, display, extra):
+                self._file.write(line + "\n")
+            self._writer.writerow(_COLUMNS)
+        except BaseException:
+            # 標頭寫不出來時檔案已經開了，呼叫端拿不到物件就沒人關它。
+            self._file.close()
+            raise
         self._start = time.perf_counter()
         self._frame = 0
 

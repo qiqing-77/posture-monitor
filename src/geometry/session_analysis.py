@@ -235,9 +235,17 @@ class SessionSummary:
         return 0.0 if self.frames == 0 else self.rejected / self.frames
 
 
-def _number(text: str) -> float | None:
-    """空字串代表這一格沒有值。0 是合法的角度，不能拿它當缺失。"""
-    if text is None or text.strip() == "":
+def parse_number(text) -> float | None:
+    """CSV 或標頭裡的一格數字。空字串、讀不懂、nan、inf 都是 None。
+    0 是合法的角度，不能拿它當缺失。
+
+    讀 CSV 的地方都用這一個。各自寫一份的話，只有擋 nan 的那幾份是對的，
+    其餘的 nan 會一路進平均與分組。
+    """
+    if text is None:
+        return None
+    text = str(text)
+    if text.strip() == "":
         return None
     try:
         value = float(text)
@@ -278,7 +286,7 @@ def _collect(rows: list[dict], column: str) -> np.ndarray:
     """把一欄裡有值的格子收成陣列。缺欄時回傳空陣列。"""
     if not rows or column not in rows[0]:
         return np.array([])
-    values = [_number(r.get(column, "")) for r in rows]
+    values = [parse_number(r.get(column, "")) for r in rows]
     return np.array([v for v in values if v is not None], dtype=float)
 
 
@@ -295,7 +303,7 @@ def _replay_judgement(
     # 那一軸不開，重播結果與加這一項之前一樣。
     ka_window = RollingAngle(window)
     ka_misses, ca_misses, sym_misses = MissCounter(), MissCounter(), MissCounter()
-    if any(_number(r.get("theta_ka_corrected_deg", "")) is not None for r in rows):
+    if any(parse_number(r.get("theta_ka_corrected_deg", "")) is not None for r in rows):
         judge.watch_trunk()
     counts: Counter = Counter()
     transitions = 0
@@ -306,14 +314,14 @@ def _replay_judgement(
     for row in rows:
         if row.get("usable") == "1":
             misses = 0
-            ca = _number(row.get("theta_ca_corrected_deg", ""))
-            sym = _number(row.get("theta_sym_corrected_deg", ""))
+            ca = parse_number(row.get("theta_ca_corrected_deg", ""))
+            sym = parse_number(row.get("theta_sym_corrected_deg", ""))
             if ca is not None:
                 ca_window.add(ca)
                 seen_any = True
             if sym is not None:
                 sym_window.add(sym)
-            ka = _number(row.get("theta_ka_corrected_deg", ""))
+            ka = parse_number(row.get("theta_ka_corrected_deg", ""))
             if ka is not None:
                 ka_window.add(ka)
         else:
@@ -324,25 +332,27 @@ def _replay_judgement(
                 ka_window.clear()
 
         ka_present = (row.get("usable") == "1"
-                      and _number(row.get("theta_ka_corrected_deg", "")) is not None)
+                      and parse_number(row.get("theta_ka_corrected_deg", "")) is not None)
         ka_misses.update(ka_window, ka_present)
         # θ_CA、θ_sym 也各自數：某一軸這一幀沒值（例如左肩被擋，θ_sym 算不出來）
         # 時，live 會把它的舊平均清掉，重播要一樣。
         usable = row.get("usable") == "1"
-        ca_misses.update(ca_window, usable and _number(row.get("theta_ca_corrected_deg", "")) is not None)
-        sym_misses.update(sym_window, usable and _number(row.get("theta_sym_corrected_deg", "")) is not None)
+        ca_misses.update(ca_window, usable and parse_number(row.get("theta_ca_corrected_deg", "")) is not None)
+        sym_misses.update(sym_window, usable and parse_number(row.get("theta_sym_corrected_deg", "")) is not None)
 
         *_, verdict = judge.update(ca_window, sym_window, None, ka_window)
         counts[verdict.posture.value] += 1
         if verdict.changed:
             transitions += 1
             if verdict.posture is Posture.OVER and first_over is None:
-                first_over = int(_number(row.get("frame", "")) or 0)
+                first_over = int(parse_number(row.get("frame", "")) or 0)
 
     if not seen_any:
         return None
-    # 第一次進入未知不算狀態變化，那是起始狀態。
-    return JudgementReplay(window, margin, counts, max(0, transitions - 1),
+    # 判定器從未知起步，第一幀不算變化；之後第一次進入正常或超標是一次變化，
+    # 要算：live 會印那一行，CSV 的 posture 欄（_read_judgement）也算。先前這裡
+    # 多減了 1，同一段從兩條路徑讀出來的次數會差一。
+    return JudgementReplay(window, margin, counts, transitions,
                            first_over, replayed=True)
 
 
@@ -350,13 +360,14 @@ def _read_judgement(rows: list[dict]) -> JudgementReplay | None:
     """直接讀 CSV 的 posture 欄。當時用什麼參數判的就是什麼結果。"""
     if not rows or "posture" not in rows[0]:
         return None
-    values = [r.get("posture", "").strip() for r in rows]
+    # 被砍斷的最後一列缺的欄位是 None 而不是 ""，.get 的預設值不會生效。
+    values = [(r.get("posture") or "").strip() for r in rows]
     if not any(values):
         return None
     counts = Counter(v for v in values if v)
     transitions = sum(1 for a, b in zip(values, values[1:]) if a != b and b)
     first_over = next(
-        (int(_number(r.get("frame", "")) or 0) for r, v in zip(rows, values)
+        (int(parse_number(r.get("frame", "")) or 0) for r, v in zip(rows, values)
          if v == Posture.OVER.value), None
     )
     return JudgementReplay(0, 0.0, counts, transitions, first_over, replayed=False)
@@ -547,7 +558,7 @@ def rejection_by_azimuth(rows: list[dict]) -> list[AzimuthBin]:
 
     方位角跨度不夠時回傳空的：定點量測的分箱沒有意義。
     """
-    seen = [(_number(r.get("azimuth_deg", "")), r) for r in rows]
+    seen = [(parse_number(r.get("azimuth_deg", "")), r) for r in rows]
     seen = [(a, r) for a, r in seen if a is not None]
     if not seen:
         return []
@@ -566,7 +577,7 @@ def rejection_by_azimuth(rows: list[dict]) -> list[AzimuthBin]:
             continue
         rejected = [r for r in group if r.get("usable") != "1"]
         shoulder = [r for r in rejected if "shoulder" in (r.get("reject_reason") or "")]
-        shared = [_number(r.get("shared_keypoints", "")) for r in group]
+        shared = [parse_number(r.get("shared_keypoints", "")) for r in group]
         shared = [v for v in shared if v is not None]
         out.append(AzimuthBin(
             low=index * _AZIMUTH_BIN_DEG,
@@ -619,8 +630,8 @@ def legacy_2d_pairs(rows: list[dict]) -> list[tuple[float, float, float]]:
     for row in rows:
         if row.get("usable") != "1":
             continue
-        azimuth = _number(row.get("azimuth_deg", ""))
-        theta_3d = _number(row.get("theta_ca_deg", ""))
+        azimuth = parse_number(row.get("azimuth_deg", ""))
+        theta_3d = parse_number(row.get("theta_ca_deg", ""))
         legacy = theta_ca_2d_from_row(row)
         if azimuth is None or theta_3d is None or legacy is None:
             continue
@@ -637,8 +648,8 @@ def legacy_sym_pairs(rows: list[dict]) -> list[tuple[float, float, float]]:
     for row in rows:
         if row.get("usable") != "1":
             continue
-        azimuth = _number(row.get("azimuth_deg", ""))
-        theta_3d = _number(row.get("theta_sym_deg", ""))
+        azimuth = parse_number(row.get("azimuth_deg", ""))
+        theta_3d = parse_number(row.get("theta_sym_deg", ""))
         theta_2d = theta_sym_2d_from_row(row)
         if azimuth is None or theta_3d is None or theta_2d is None:
             continue

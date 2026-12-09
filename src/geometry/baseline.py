@@ -198,10 +198,12 @@ class PostureBaseline:
             f"  取樣 {self.frames} 幀 / {self.duration_s:.1f} 秒，略過 {self.rejected} 幀，"
             f"距離 {self.distance_mm:.0f} mm，方位角 {self.azimuth_deg:.0f}°"
             + ("" if self.shoulder_height_mm is None else
-               f"\n  肩高  "
-               f"晃動 ±{self.shoulder_height_std_mm or 0:.0f} mm，"
-               f"駝背門檻 {self.shoulder_drop_threshold_mm:.0f} mm"
-               f"（絕對值是相機座標，只有相對變化有意義）")
+               "\n  肩高  "
+               + ("只有一幀有肩高，晃動量算不出來，不判這一項"
+                  if self.shoulder_drop_threshold_mm is None else
+                  f"晃動 ±{self.shoulder_height_std_mm:.0f} mm，"
+                  f"駝背門檻 {self.shoulder_drop_threshold_mm:.0f} mm"
+                  f"（絕對值是相機座標，只有相對變化有意義）"))
             + ("" if self.theta_ka_deg is None else
                f"\n  θ_KA  基準 "
                f"{with_error(self.theta_ka_deg, self.theta_ka_standard_error_deg or 0.0)}"
@@ -294,6 +296,15 @@ def baseline_quality_warnings(
     return warnings
 
 
+def _error_or_zero(values) -> float:
+    """平均值的誤差。只有一個樣本時算不出來，記 0，不能讓 None 進 float()。
+
+    `minimum_frames` 調到 1 才會碰到；預設的下限遠高於這個。
+    """
+    error = standard_error(values)
+    return 0.0 if error is None else float(error)
+
+
 class BaselineCollector:
     """把一段時間內的量測收集起來，算出這個人的零點。
 
@@ -326,13 +337,7 @@ class BaselineCollector:
         ):
             reason = "有角度算不出來"
         if reason is not None:
-            self.rejected += 1
-            # 數字換成佔位符再計數，否則「深度 54mm」「深度 61mm」會被當成兩種原因，
-            # 而「每一幀都因為同一件事被擋掉」正是最該講出來的訊息。
-            # 佔位符只當分組用的鍵，顯示時要拿原句，不然使用者看到的是「深度 Nmm」。
-            key = group_rejection_reason(reason)
-            self._reasons[key] += 1
-            self._reason_examples.setdefault(key, reason)
+            self.skip(reason)
             return reason
 
         self._ca.append(measurement.theta_ca_deg)
@@ -349,6 +354,20 @@ class BaselineCollector:
         if measurement.theta_ca_precision_deg is not None:
             self._precision.append(measurement.theta_ca_precision_deg)
         return None
+
+    def skip(self, reason: str) -> None:
+        """這一幀沒有可用的量測，計入略過。
+
+        `add` 擋掉的壞幀走這裡，沒偵測到人、讀不到畫面那種根本沒有量測的幀也要
+        走這裡：不計的話略過率的分母少了它們，REJECTION_LIMIT 就低估了。
+        """
+        self.rejected += 1
+        # 數字換成佔位符再計數，否則「深度 54mm」「深度 61mm」會被當成兩種原因，
+        # 而「每一幀都因為同一件事被擋掉」正是最該講出來的訊息。
+        # 佔位符只當分組用的鍵，顯示時要拿原句，不然使用者看到的是「深度 Nmm」。
+        key = group_rejection_reason(reason)
+        self._reasons[key] += 1
+        self._reason_examples.setdefault(key, reason)
 
     @property
     def main_rejection(self) -> tuple[str, int] | None:
@@ -379,8 +398,8 @@ class BaselineCollector:
             theta_sym_deg=float(sym.mean()),
             theta_ca_std_deg=float(ca.std()),
             theta_sym_std_deg=float(sym.std()),
-            theta_ca_standard_error_deg=float(standard_error(ca)),
-            theta_sym_standard_error_deg=float(standard_error(sym)),
+            theta_ca_standard_error_deg=_error_or_zero(ca),
+            theta_sym_standard_error_deg=_error_or_zero(sym),
             distance_mm=float(np.mean(self._distance)),
             azimuth_deg=float(np.mean(self._azimuth)),
             shoulder_height_mm=(float(np.mean(self._height))
@@ -396,7 +415,7 @@ class BaselineCollector:
             return {}
         ka = np.asarray(self._ka)
         return dict(theta_ka_deg=float(ka.mean()), theta_ka_std_deg=float(ka.std()),
-                    theta_ka_standard_error_deg=float(standard_error(ka)))
+                    theta_ka_standard_error_deg=_error_or_zero(ka))
 
     def _diagnose(self) -> str:
         """把略過的原因整理成一句能往下查的話，而不是一句通用的提醒。"""

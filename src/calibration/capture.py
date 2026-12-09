@@ -278,7 +278,10 @@ def capture_stereo_single_device(
     """
     left_out.mkdir(parents=True, exist_ok=True)
     right_out.mkdir(parents=True, exist_ok=True)
-    if _already_complete(left_out, target_count, _expected_eye_size(width, height, vertical_split)):
+    # 左右兩個資料夾都要看。只看左邊的話，右邊缺檔或殘留的舊影像會被默默沿用，
+    # 標定用同名檔配對，不同時間的左右影像會被當成立體對。
+    if _stereo_already_complete(left_out, right_out, target_count,
+                                _expected_eye_size(width, height, vertical_split)):
         return
 
     cap = open_camera(camera_index, width, height)
@@ -290,6 +293,9 @@ def capture_stereo_single_device(
 
     ok, probe = cap.read()
     if not ok:
+        # 還沒進 try，不放掉的話相機一直被占著，馬上重跑會變成「相機被占用」，
+        # 蓋掉真正的原因。剛重新列舉的相機第一張讀不到很常見。
+        cap.release()
         raise RuntimeError("讀取相機影格失敗")
     _warn_if_not_side_by_side(probe, vertical_split)
 
@@ -523,7 +529,10 @@ def capture_stereo_charuco_single_device(
 ) -> None:
     left_out.mkdir(parents=True, exist_ok=True)
     right_out.mkdir(parents=True, exist_ok=True)
-    if _already_complete(left_out, target_count, _expected_eye_size(width, height, vertical_split)):
+    # 左右兩個資料夾都要看。只看左邊的話，右邊缺檔或殘留的舊影像會被默默沿用，
+    # 標定用同名檔配對，不同時間的左右影像會被當成立體對。
+    if _stereo_already_complete(left_out, right_out, target_count,
+                                _expected_eye_size(width, height, vertical_split)):
         return
 
     board = board_spec.build_board()
@@ -536,6 +545,9 @@ def capture_stereo_charuco_single_device(
 
     ok, probe = cap.read()
     if not ok:
+        # 還沒進 try，不放掉的話相機一直被占著，馬上重跑會變成「相機被占用」，
+        # 蓋掉真正的原因。剛重新列舉的相機第一張讀不到很常見。
+        cap.release()
         raise RuntimeError("讀取相機影格失敗")
     _warn_if_not_side_by_side(probe, vertical_split)
 

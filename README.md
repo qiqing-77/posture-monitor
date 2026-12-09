@@ -729,13 +729,15 @@ tests/
 
 ## 待確認的假設
 
-下表是最初寫程式時手邊沒有硬體、只能照上游原始碼假設的部分。標定、fp32 推論與權重載入後來已在 Jetson 上確認（見下面「已在實機確認的項目」），表中仍開著的是 fp16／TensorRT 路徑與幾個經驗值。
+最初寫程式時手邊沒有硬體，只能照上游原始碼假設。標定、fp32 推論、權重載入與關鍵點解析後來都已在 Jetson 上確認（見下面「已在實機確認的項目」），仍開著的只有 fp16／TensorRT 路徑與一個架設條件。
 
-| 假設 | 假設有誤時要修改的位置 |
-|---|---|
-| `torch2trt` 與 Lightweight OpenPose 的 API 呼叫方式 | `pose/engine.py` 內部，對照實際clone下來的原始碼 |
-| 相機大致水平架設、無明顯翻滾角 | `geometry/posture_angles.py`；架設明顯傾斜會讓角度產生系統性偏移 |
-| `--min-shared-corners` 6、`--rmse-threshold-px` 3.0、`_MIN_VECTOR_NORM` 1e-3 | 都是依經驗設定的起始值，取得實機數據後回頭調整 |
+| 假設 | 狀態 | 假設有誤時要修改的位置 |
+|---|---|---|
+| `torch2trt` 的 `fp16_mode` 參數、`TRTModule` 的存取方式 | 未驗證：實機沒裝 torch2trt，fp16 路徑從未執行 | `pose/engine.py` 的 `_build_or_load_trt` |
+| `--rmse-threshold-px` 3.0（fp16 與 fp32 的關鍵點差） | 未驗證：只有 fp16 比對會用到，經驗值 | `pose/cli.py` 的 `compare-precision` |
+| 相機大致水平、無明顯翻滾角 | 間接支持，未直接量測：端正坐 θ_sym 跨 46 段平均 0.01°，沒有系統性偏移 | `geometry/posture_angles.py`；架設明顯傾斜會讓角度產生系統性偏移 |
+
+fp16 不影響現有量測結果，量測全部走 fp32（單幀約 124ms）。
 
 ### 已在實機確認的項目
 
@@ -743,11 +745,8 @@ tests/
 - **權重可下載**（2026-09-21）：`checkpoint_iter_370000.pth` 已實際下載，84MB。
 - **關鍵點順序**（2026-09-21）：上游 `Pose.kpt_names` 與 `pose/topology.py` 逐一相符，`neck` 在索引 1。
 - **權重載入**（2026-09-21）：`load_state()` 沒有任何 `Not found pre-trained parameters` 警告，0.4.1 年代的 state_dict 在 JetPack 6 的 PyTorch 上完全對得上。
+- **關鍵點解析格式**（2026-09-21 fp32 實跑）：`extract_keypoints`／`group_keypoints` 每列是 `(x, y, score, id)`、`stages_output[-2]` 是熱圖而 `[-1]` 是 PAF、`pose_entries` 用 `-1` 表示未偵測。之後 8 位受試者的量測都靠這條路徑算出角度。
+- **標定門檻**：`--min-shared-corners` 6 沒有擋住現行標定，`stereo.npz` 的重投影 RMS 是 0.213 px（2026-12-09 讀實機檔案）。6 是下限而非調過的最佳值，檔案裡沒存實際共同角點數。
+- **退化向量門檻**：`_MIN_VECTOR_NORM` 1e-3 mm 只擋零向量，肩耳向量實際在百毫米量級，相差五個數量級以上，不會誤擋（推斷，由量級得出）。
 
 之前記錄的 trt_pose 拓樸核對（2026-09-18）已經作廢，那是針對 trt_pose 的 `human_pose.json`，排序與現在的模型完全不同。
-
-### 仍未驗證的項目
-
-`pose/engine.py` 的 API 假設包含：`fp16_mode` 參數、`TRTModule` 的存取方式、`extract_keypoints`/`group_keypoints` 的回傳格式（假設每列是 `(x, y, score, id)`）、`stages_output[-2]` 是熱圖而 `[-1]` 是 PAF、`pose_entries` 用 `-1` 表示未偵測。這些全部依上游原始碼撰寫，但尚未實機執行過。
-
-（載入 state_dict 這一項已在 Jetson 上確認沒問題。）

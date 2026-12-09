@@ -256,7 +256,7 @@ class _Studio:
         return _baseline(), []
 
     def record(self, engine, calib, cap, args, baseline, log, snapshots,
-               seconds, display=None, quiet=False):
+               seconds, display=None, quiet=False, instruction=None):
         self.records.append((log.path.name, baseline is not None))
         if quiet:
             self.quiet.append(log.path.name)

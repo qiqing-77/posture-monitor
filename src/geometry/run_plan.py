@@ -759,6 +759,50 @@ def _trip_state(p: TripProgress) -> str:
     return "重量" if p.needs_redo else "完成"
 
 
+def subject_progress_data(plan: Plan, rows: Sequence[SubjectRow],
+                          unregistered: Sequence[str] = ()) -> dict:
+    """讓視覺介面使用的受試者進度資料。
+
+    仍以 ``trip_progress`` 的同一套規則判定：A/B 組各自的量測順序、缺段、
+    略過率偏高與轉身作廢都已包含在內。顯示欄位則固定照計畫檔 A 組的順序，
+    讓操作者比較不同受試者時不必在腦中重排欄位。
+    """
+    trips = [{"id": trip.trip_id, "title": trip.title} for trip in plan.trips]
+    people = []
+    for row in rows:
+        own_plan = plan_for_order(plan, row.group)
+        by_id = {p.trip.trip_id: p for p in trip_progress(own_plan, row.segments)}
+        progress = []
+        for trip in plan.trips:
+            item = by_id[trip.trip_id]
+            if not item.started:
+                state = "not_started"
+            elif not item.done:
+                state = "partial"
+            elif item.needs_redo:
+                state = "redo"
+            else:
+                state = "complete"
+            progress.append({
+                "id": trip.trip_id,
+                "state": state,
+                "missing": list(item.missing),
+                "issues": list(item.needs_redo),
+            })
+        people.append({
+            "subject": row.subject,
+            "group": row.group,
+            "last_measured": row.last_measured.isoformat() if row.last_measured else None,
+            "trips": progress,
+        })
+    return {
+        "plan": plan.name,
+        "trips": trips,
+        "subjects": people,
+        "unregistered": list(unregistered),
+    }
+
+
 def subjects_text(plan: Plan, rows: Sequence[SubjectRow],
                   unregistered: Sequence[str] = (), command: str | None = None) -> str:
     """每位受試者每一趟做到哪裡，加上下一步可以照打的指令。

@@ -67,6 +67,9 @@ class LiveView:
     mode: str | None = None
     phase_remaining_s: float | None = None
     notice: str | None = None
+    # 引導量測時不應把即時角度給受試者看；同一個視窗改成小型預覽與指示。
+    show_metrics: bool = True
+    instruction: tuple[str, str] | None = None
     # (中文, 英文) 成對。先前只存中文、畫英文時從第一個字猜，於是 once 的
     # 「任意鍵關閉」在退回模式下整段變成問號。成對存的話漏了就編譯不過。
     keys: tuple[tuple[str, str], ...] = field(default_factory=tuple)
@@ -81,6 +84,8 @@ class LiveView:
         ka_window=None, ka_instant: float | None = None,
         mode: str | None = None, phase_remaining_s: float | None = None,
         notice: str | None = None,
+        show_metrics: bool = True,
+        instruction: tuple[str, str] | None = None,
         keys: tuple[tuple[str, str], ...] = (),
     ) -> LiveView:
         """從量測迴圈手上已經有的東西組一幀。"""
@@ -127,8 +132,19 @@ class LiveView:
             mode=mode,
             phase_remaining_s=phase_remaining_s,
             notice=notice,
+            show_metrics=show_metrics,
+            instruction=instruction,
             keys=keys,
         )
+
+    @classmethod
+    def preview(cls, *, frames, instruction: tuple[str, str],
+                remaining_s: float | None = None,
+                keys: tuple[tuple[str, str], ...] = ()) -> LiveView:
+        """不跑姿勢判定的相機預覽，專供引導量測的等待與倒數。"""
+        return cls(left_bgr=frames[0], right_bgr=frames[1], left=None, right=None,
+                   judging=False, show_metrics=False, instruction=instruction,
+                   remaining_s=remaining_s, keys=keys)
 
 
 def turned_deg(measurement, baseline) -> float | None:

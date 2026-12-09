@@ -212,6 +212,17 @@ def test_the_state_word_comes_first_and_is_bigger_than_the_numbers():
     assert size > rows[1][0][3]
 
 
+def test_guided_preview_shows_the_instruction_without_measurement_values():
+    guided = view(show_metrics=False,
+                  instruction=("請坐正並看向固定點。", "Sit upright and face the fixed point."),
+                  remaining_s=12.0)
+    texts = " ".join(_texts(guided))
+    assert "量測預覽" in texts
+    assert "請坐正" in texts
+    assert "θ_{CA}" not in texts
+    assert "肩部垂直位移" not in texts
+
+
 def test_a_missing_angle_is_a_dash_not_a_zero():
     """0 是合法的角度。寫成 0 的話「量不到」與「剛好是零」長得一樣。"""
     texts = " ".join(_texts(view(theta_ca_mean_deg=None)))

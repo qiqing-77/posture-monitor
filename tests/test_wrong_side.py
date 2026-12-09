@@ -28,3 +28,20 @@ def test_the_expected_side_and_small_values_pass():
 def test_label_carries_side_and_angle():
     assert condition_label("tilt-right", 30.0) == "右傾 30°"
     assert condition_label("upright") == "端正坐"
+
+
+def test_the_preview_instruction_names_the_side_and_angle():
+    """有預覽視窗時，畫面上的指示也要寫明哪一邊、幾度，和終端機一致。"""
+    import posture
+    zh, en = posture._study_instruction(
+        "tilt-right", label=condition_label("tilt-right", 30.0), target=30.0)
+    assert "右傾 30°" in zh
+    assert "tilt right 30 deg" in en
+
+
+def test_the_operator_prompt_is_printed_even_with_a_preview(capsys):
+    """終端機的段落標題給操作者看，不能因為開了預覽視窗就不印。"""
+    import posture
+    posture._prompt(">>> 這一段：右傾 30° <<<", False,
+                    instruction=("右傾", "tilt right"))
+    assert "右傾 30°" in capsys.readouterr().out

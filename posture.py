@@ -19,6 +19,7 @@ import argparse
 import contextlib
 import csv
 import io
+import json
 import math
 import random
 import re
@@ -100,12 +101,13 @@ from geometry.run_plan import (MAX_REDO_PER_SEGMENT, ExistingSegment,  # noqa: E
                                plan_for_order, read_order_groups,
                                register_order_group, resume_lines,
                                select_trips, subjects_text, trip_argv,
-                               trip_progress, without_measured_natural)
+                               trip_progress, subject_progress_data,
+                               without_measured_natural)
 from geometry.terminal import cell, truncate  # noqa: E402
 from pose.engine import (LightweightOpenPoseEngine,  # noqa: E402
                          LightweightOpenPoseModelPaths)
 from view.live_view import LiveView  # noqa: E402
-from view.window import NO_DISPLAY, open_display  # noqa: E402
+from view.window import NO_DISPLAY, NullDisplay, open_display  # noqa: E402
 
 
 def _build_engine(args) -> LightweightOpenPoseEngine:
@@ -388,7 +390,7 @@ def _prepare(args):
 
 def _record(engine, calib, cap, args, baseline, log, snapshots,
             seconds: float | None = None, display=NO_DISPLAY,
-            quiet: bool = False) -> Recording:
+            quiet: bool = False, instruction: tuple[str, str] | None = None) -> Recording:
     """錄製一段。seconds 是 None 就跑到 Ctrl-C 為止。
 
     固定秒數是實測逼出來的：2026-09-29 有一次量測跑到受試者忘記維持姿勢，
@@ -505,6 +507,8 @@ def _record(engine, calib, cap, args, baseline, log, snapshots,
                 remaining_s=remaining, baseline=baseline, keys=(("[Q] 離開", "[Q] Quit"),),
                 drop_mm=drop_window.mean, drop_threshold_mm=_drop_threshold(baseline),
                 ka_window=ka_window, ka_instant=ka,
+                show_metrics=not getattr(args, "hide_live", False),
+                instruction=instruction,
             )))
             _write_frame_row(
                 log, snapshots, measurement, match, frames, reason=reason,
@@ -816,7 +820,29 @@ def _corrected(baseline: PostureBaseline | None, measurement):
     return baseline.correct(measurement.theta_ca_deg, measurement.theta_sym_deg)
 
 
-def _countdown(seconds: int, message: str = "秒後開始…") -> None:
+def _preview_enabled(display) -> bool:
+    """只有真的能畫出 OpenCV 視窗時才把指示從終端機搬過去。"""
+    return not isinstance(display, NullDisplay)
+
+
+def _preview(display, cap, args, instruction: tuple[str, str],
+             remaining_s: float | None = None) -> None:
+    """在等候、倒數時維持小型相機預覽，不進行姿勢判定。"""
+    if not _preview_enabled(display):
+        return
+    try:
+        frames = _grab_pair(cap, args)
+    except CameraReadError:
+        _tell(display.show(None))
+        return
+    _tell(display.show(LiveView.preview(
+        frames=frames, instruction=instruction, remaining_s=remaining_s,
+        keys=(("[Q] 離開", "[Q] Quit"),),
+    )))
+
+
+def _countdown(seconds: int, message: str = "秒後開始…", *, display=NO_DISPLAY,
+               cap=None, args=None, instruction: tuple[str, str] | None = None) -> None:
     """倒數，讓受試者坐定。
 
     這不是裝飾。2026-09-29 實機：同樣取樣 30 秒，倒數 3 秒那次的單幀散佈是
@@ -824,7 +850,10 @@ def _countdown(seconds: int, message: str = "秒後開始…") -> None:
     剛坐下的十幾秒人還在調整，那一段會被平均進基準裡。
     """
     for remaining in range(seconds, 0, -1):
-        print(f"\r{remaining} {message}", end="", flush=True)
+        if instruction is None:
+            print(f"\r{remaining} {message}", end="", flush=True)
+        elif cap is not None and args is not None:
+            _preview(display, cap, args, instruction, remaining)
         time.sleep(1.0)
 
 
@@ -871,6 +900,9 @@ def _collect_baseline(
             state=Posture.UNKNOWN, skip_reason=reason,
             rejected=collector.rejected, frames_seen=collector.count,
             remaining_s=seconds - elapsed, notice="取基準中，請保持不動",
+            show_metrics=not getattr(args, "hide_live", False),
+            instruction=("正在取個人基準，請保持不動。",
+                         "Zeroing: hold still and face forward."),
         )))
     print()
 
@@ -943,21 +975,45 @@ def _discard_typed_input() -> None:
         pass
 
 
-def _prompt(message: str, interactive: bool = True) -> None:
+def _prompt(message: str, interactive: bool = True, *, display=NO_DISPLAY,
+            cap=None, args=None, instruction: tuple[str, str] | None = None) -> None:
     """印出指導語並等使用者按 Enter。
 
     `--no-prompt` 時只印不等，讓沒有人在旁邊的情況也跑得完（例如自己一個人
     設定好之後走回座位，或是在測試裡）。
     """
+    # 終端機是給操作者看的，有沒有預覽視窗都照印：run-plan 靠這段寫明
+    # 這一段做哪一邊、幾度（2026-12-08 側傾左右做反之後加的），不能只放進視窗。
     print()
     print(message, flush=True)
+    if instruction is not None and cap is not None and args is not None:
+        _preview(display, cap, args, instruction)
     if interactive:
         try:
-            input("  坐定之後按 Enter 開始…")
+            input("  畫面確認後按 Enter 開始…" if instruction else "  坐定之後按 Enter 開始…")
         except (EOFError, OSError):
             # stdin 關掉、被導向、或在 nohup 底下都讀不到，那時候要直接往下走
             # 而不是當掉。OSError 也要接：管線與 pytest 給的是這一個。
             print()
+
+
+def _study_instruction(condition: str, *, baseline: bool = False,
+                       label: str | None = None,
+                       target: float | None = None) -> tuple[str, str]:
+    """畫面內的短指示；詳細中文沿用已驗證過的受試者指導語。
+
+    側傾要把哪一邊、幾度寫進去，理由與 `_study_one` 的段落標題相同。
+    """
+    if baseline:
+        return ("取個人基準：" + condition_brief("upright"),
+                "Personal baseline: sit upright, face the fixed point, and do not watch the screen.")
+    name = condition.replace("-", " ")
+    if target is not None:
+        name += f" {target:g} deg"
+    zh = condition_brief(condition)
+    if label:
+        zh = f"這一段：{label}。{zh}"
+    return (zh, f"Hold the {name} posture, face the fixed point, and do not watch the screen.")
 
 
 def _run_study(args) -> None:
@@ -1193,12 +1249,17 @@ def _study_baseline(engine, calib, cap, args, root: Path, display=NO_DISPLAY):
     """
     target = baseline_path(root, args.subject)
     while True:
+        instruction = _study_instruction("upright", baseline=True)
         _prompt(f"接下來要取 {args.subject} 的個人基準，取樣 {args.seconds:.0f} 秒。\n"
                 + condition_brief("upright")
                 + "\n  取完之後不要起身，會直接接著量測。",
-                not args.no_prompt)
-        _countdown(args.countdown)
-        print("\r開始取樣，請保持不動        ", flush=True)
+                not args.no_prompt, display=display, cap=cap, args=args,
+                instruction=instruction)
+        _countdown(args.countdown, display=display, cap=cap, args=args,
+                   instruction=("即將取樣，請保持端正坐姿。",
+                                "Starting soon: sit upright and hold still."))
+        if not _preview_enabled(display):
+            print("\r開始取樣，請保持不動        ", flush=True)
         baseline, warnings = _collect_baseline(engine, calib, cap, args,
                                                args.seconds, display)
         if not warnings or args.no_prompt:
@@ -1244,7 +1305,9 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
             f"接下來量「{condition}」第 {trial} 次，{args.seconds_each:.0f} 秒。")
     if before:
         head += "這一段在取基準之前，不扣基準。"
-    _prompt(head + "\n" + condition_brief(condition), not args.no_prompt)
+    instruction = _study_instruction(condition, label=label, target=target)
+    _prompt(head + "\n" + condition_brief(condition), not args.no_prompt,
+            display=display, cap=cap, args=args, instruction=instruction)
 
     extra = None
     if trip is not None:
@@ -1256,8 +1319,11 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
     if typing:
         _show_typing_text()
     if before:
-        _countdown(args.countdown)
-        print("\r開始量測        ", flush=True)
+        _countdown(args.countdown, display=display, cap=cap, args=args,
+                   instruction=("即將開始量測：" + condition_brief(condition),
+                                f"Starting soon: hold the {condition.replace('-', ' ')} posture."))
+        if not _preview_enabled(display):
+            print("\r開始量測        ", flush=True)
 
     log = _open_log(args, baseline, csv_path, condition, trial,
                     None if before else baseline_path(root, args.subject), extra)
@@ -1267,17 +1333,21 @@ def _study_one(engine, calib, cap, args, baseline, condition: str, root: Path,
             # 放在開檔訊息之後，讓受試者打字的地方緊接在這句下面。
             print("請直接在下面打字，打錯不用改，打到哪算到哪：", flush=True)
             recording = _record(engine, calib, cap, args, baseline, log, snapshots,
-                                args.seconds_each, display, quiet=True)
+                                args.seconds_each, display, quiet=True,
+                                instruction=instruction)
             # 受試者打的字還留在輸入緩衝裡，不清掉的話下一個問題（例如要不要
             # 重量）會把它當成回答。先換行，免得總結接在打到一半的那行後面。
             _discard_typed_input()
             print()
             print("時間到，可以停了。", flush=True)
         elif getattr(args, "hide_live", False):
-            print("量測中，請保持姿勢，時間到會提示。", flush=True)
+            if not _preview_enabled(display):
+                print("量測中，請保持姿勢，時間到會提示。", flush=True)
             recording = _record(engine, calib, cap, args, baseline, log, snapshots,
-                                args.seconds_each, display, quiet=True)
-            print("時間到。", flush=True)
+                                args.seconds_each, display, quiet=True,
+                                instruction=instruction)
+            if not _preview_enabled(display):
+                print("時間到。", flush=True)
         else:
             recording = _record(engine, calib, cap, args, baseline, log, snapshots,
                                 args.seconds_each, display)
@@ -2076,6 +2146,9 @@ def _run_subjects(args) -> None:
     rows += [SubjectRow(name, group, ()) for name, group in registry.items()
              if name not in listed and group in plan.groups]
     rows.sort(key=lambda r: r.subject)
+    if getattr(args, "json", False):
+        print(json.dumps(subject_progress_data(plan, rows, unregistered), ensure_ascii=False))
+        return
     command = "python posture.py run-plan"
     if Path(args.plan) != Path("plans/selftest.json"):
         command = f"python posture.py run-plan {args.plan}"
@@ -2416,6 +2489,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="計畫檔（JSON）。不給就用 plans/selftest.json")
     sj.add_argument("--out-dir", type=Path, default=Path("data/sessions"),
                     help="受試者資料夾所在的位置，組別登記檔在它的上一層")
+    sj.add_argument("--json", action="store_true",
+                    help="把受試者進度輸出成 JSON，供桌面控制台讀取")
 
     # 正側面參考：手機的影片或圖片，要載入姿態模型但不開雙目相機。
     pr = sub.add_parser("profile-ref",

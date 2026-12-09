@@ -196,6 +196,24 @@ def _fmt(value: float | None, digits: int = 1, suffix: str = "",
     return f"{value:{sign}.{digits}f}{suffix}"
 
 
+def _preview_lines(text: str, width: int) -> list[str]:
+    """把預覽指示折成適合 640px 小視窗的短行。"""
+    if " " not in text:
+        return [text[i:i + width] for i in range(0, len(text), width)]
+    lines: list[str] = []
+    line = ""
+    for word in text.split():
+        candidate = f"{line} {word}".strip()
+        if line and len(candidate) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = candidate
+    if line:
+        lines.append(line)
+    return lines
+
+
 def panel_rows(view) -> list[list[tuple]]:
     """面板每一列的內容：(中文, 英文, 顏色, 字級, 粗體)。
 
@@ -211,6 +229,25 @@ def panel_rows(view) -> list[list[tuple]]:
 
     排版與繪製分開，因為排版的斷言只能確認字串裡有某段文字，那擋不住排錯欄。
     """
+    if not view.show_metrics:
+        instruction = view.instruction or ("量測預覽", "Measurement preview")
+        zh_lines = _preview_lines(instruction[0], 26)
+        en_lines = _preview_lines(instruction[1], 42)
+        count = max(len(zh_lines), len(en_lines))
+        rows = [[("量測預覽", "Measurement preview", (90, 205, 90), STATE_SIZE, True)]]
+        for index in range(count):
+            rows.append([(zh_lines[index] if index < len(zh_lines) else " ",
+                          en_lines[index] if index < len(en_lines) else " ",
+                          DIM, TEXT_SIZE, False)])
+        if view.remaining_s is not None:
+            left = max(0.0, view.remaining_s)
+            rows.append([("剩 %.0fs" % left, "%.0fs left" % left,
+                         DIM, TEXT_SIZE, False)])
+        if view.keys:
+            rows.append([("　".join(k for k, _ in view.keys),
+                          "  ".join(e for _, e in view.keys), DIM, TEXT_SIZE, False)])
+        return rows
+
     # once 只量一幀、沒有基準也沒有視窗，判定在那裡結構上不可能成立，印一個
     # 大大的「未知」會讓人以為是姿勢看不出來，實際上是這個模式根本不判。
     word_zh, word_en = (STATE_WORDS[view.state] if view.judging

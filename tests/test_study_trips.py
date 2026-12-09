@@ -67,7 +67,7 @@ class _Events:
         return _baseline(), []
 
     def record(self, engine, calib, cap, args, baseline, log, snapshots,
-               seconds, display=None, quiet=False):
+               seconds, display=None, quiet=False, instruction=None):
         self._calls += 1
         self.events.append(("record", baseline))
         session = Session()
@@ -90,7 +90,7 @@ def _patch(monkeypatch, events, countdowns=None):
     monkeypatch.setattr(posture, "_reopen_camera", lambda args, **kw: _FakeCap())
     monkeypatch.setattr(
         posture, "_countdown",
-        lambda seconds, message="": None if countdowns is None
+        lambda seconds, message="", **kw: None if countdowns is None
         else countdowns.append(seconds))
 
 
@@ -247,7 +247,7 @@ def test_a_retake_keeps_its_own_angle(tmp_path, monkeypatch):
 
 def test_the_measured_angle_is_asked_when_not_given(tmp_path, monkeypatch):
     _patch(monkeypatch, _Events())
-    monkeypatch.setattr(posture, "_prompt", lambda message, interactive=True: None)
+    monkeypatch.setattr(posture, "_prompt", lambda message, interactive=True, **kw: None)
     answers = iter(["18.5", "16"])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     posture._run_study(_args(tmp_path, conditions="upright,tilt-right",
@@ -260,7 +260,7 @@ def test_the_measured_angle_is_asked_when_not_given(tmp_path, monkeypatch):
 
 def test_a_blank_end_angle_leaves_only_the_start_value(tmp_path, monkeypatch):
     _patch(monkeypatch, _Events())
-    monkeypatch.setattr(posture, "_prompt", lambda message, interactive=True: None)
+    monkeypatch.setattr(posture, "_prompt", lambda message, interactive=True, **kw: None)
     answers = iter(["19", ""])
     monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
     posture._run_study(_args(tmp_path, conditions="upright,tilt-left",

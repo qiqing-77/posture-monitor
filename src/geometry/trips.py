@@ -24,6 +24,8 @@
 - 超過上限的段落標「附註納入」，照樣進主要結果；另外以 15% 與 20% 兩套門檻
   （超過就排除）各算一次，供敏感度分析。
 - 方位角相對參考值漂超過 10° 的段落（轉身）一律作廢，不受放寬影響。
+- 一軸完全沒有值（略過率 100%）的段落標「無資料」，不是附註納入：它沒有東西可以
+  納入，而且方位角算不出來，轉身也判不了。
 
 這個模組不碰相機、終端機與 argparse。
 """
@@ -45,6 +47,7 @@ SENSITIVITY_LIMITS = (0.15, 0.20)
 INCLUDED = "納入"
 NOTED = "附註納入"
 VOID = "作廢"
+NO_DATA = "無資料"
 UNPAIRED = "未配對"
 
 # 表4：3D θ_CA 的平均絕對值低於這個值時，tan θ_3D 接近 0，比值會被雜訊放大到
@@ -159,12 +162,14 @@ def axis_status(rates: list[float], axis: str, turned: bool) -> str:
     """一軸的納入狀態。rates 是參與這個量的各段略過率（配對時是兩段）。"""
     if turned:
         return VOID
+    if max(rates) >= 1.0:
+        return NO_DATA
     return NOTED if max(rates) > AXIS_LIMITS[axis] else INCLUDED
 
 
 def passes(rates: list[float], status: str, cutoff: float | None) -> bool:
     """敏感度分析用：cutoff 是 None 時就是主要結果（作廢之外全收）。"""
-    if status in (VOID, UNPAIRED):
+    if status in (VOID, UNPAIRED, NO_DATA):
         return False
     return cutoff is None or max(rates) <= cutoff
 

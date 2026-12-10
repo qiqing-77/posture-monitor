@@ -11,8 +11,8 @@ from geometry.cohort import collect
 from geometry.cohort_report import session_rows, to_csv, to_text
 from geometry.session_analysis import analyse_session
 from geometry.trip_report import trip_csvs, trip_sections
-from geometry.trips import (NOTED, UNPAIRED, VOID, axis_rejection_rate,
-                            paired_differences, ratio_by_group, ratio_rows,
+from geometry.trips import (NO_DATA, NOTED, UNPAIRED, VOID, axis_rejection_rate,
+                            paired_differences, passes, ratio_by_group, ratio_rows,
                             read_groups, sensitivity, tilt_by_angle, tilt_rows,
                             tilt_symmetry)
 
@@ -245,6 +245,30 @@ def _tilt(folder, name, condition, sym, measured, target, subject="s01"):
     return _write(folder, name, subject=subject, condition=condition, sym=sym,
                   baseline=(0.0, 0.0, 40.0),
                   extra={"target_angle_deg": target, "measured_angle_deg": measured})
+
+
+def test_a_tilt_with_no_usable_frame_is_marked_no_data_not_noted(tmp_path):
+    """411418 tilt-right#4：去掉開頭舊影格後 0/300 可用，原本被標成附註納入。
+
+    沒有值就沒有東西可以納入；方位角也算不出來，判不了轉身，所以不能標作廢。
+    """
+    folder = tmp_path / "s01"
+    _write(folder, "tilt-right-1.csv", condition="tilt-right", frames=0, rejected=300,
+           baseline=(0.0, 0.0, 40.0),
+           extra={"target_angle_deg": 30, "measured_angle_deg": 30})
+    row = tilt_rows(_load(tmp_path))[0]
+    assert row.status == NO_DATA
+    assert row.error_deg is None
+    assert not passes([1.0], NO_DATA, None), "主要結果也不收"
+
+
+def test_a_tilt_missing_most_frames_is_still_only_noted(tmp_path):
+    """門檻只有在一張都沒有時才變；99% 略過照舊是附註納入。"""
+    folder = tmp_path / "s01"
+    _write(folder, "tilt-right-1.csv", condition="tilt-right", frames=3, rejected=297,
+           baseline=(0.0, 0.0, 40.0),
+           extra={"target_angle_deg": 30, "measured_angle_deg": 30})
+    assert tilt_rows(_load(tmp_path))[0].status == NOTED
 
 
 def test_leaning_left_is_expected_positive_and_the_error_is_signed(tmp_path):

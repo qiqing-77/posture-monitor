@@ -23,7 +23,7 @@ from .session_analysis import legacy_2d_by_azimuth, summarise_legacy_pairs
 from .session_report import legacy_2d_lines
 from .terminal import cell, display_width, with_error
 from .trip_report import trip_sections
-from .trips import (AXIS_LIMITS, INCLUDED, NOTED, SENSITIVITY_LIMITS, VOID,
+from .trips import (AXIS_LIMITS, INCLUDED, NO_DATA, NOTED, SENSITIVITY_LIMITS, VOID,
                     axis_rejection_rate, is_turned)
 
 _SESSION_COLUMNS = (
@@ -141,15 +141,19 @@ def _inclusion(rate: float, axis: str, turn, repeated: bool = False) -> str:
         return _REPEATED
     if is_turned(turn):
         return VOID
+    if rate >= 1.0:
+        return NO_DATA
     return NOTED if rate > AXIS_LIMITS[axis] else INCLUDED
 
 
 def _flag(r: dict) -> str:
-    """略過那一格後面的字：重量不算、作廢、偏高（附註納入），沒事就空的。"""
+    """略過那一格後面的字：重量不算、作廢、無資料、偏高（附註納入），沒事就空的。"""
     if r.get("theta_ca_inclusion") == _REPEATED:
         return " 重量"
     if r.get("theta_ca_inclusion") == VOID:
         return " 作廢"
+    if NO_DATA in (r.get("theta_ca_inclusion"), r.get("theta_sym_inclusion")):
+        return " 無資料"
     if NOTED in (r.get("theta_ca_inclusion"), r.get("theta_sym_inclusion")):
         return " 偏高"
     return ""

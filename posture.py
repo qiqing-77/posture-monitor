@@ -223,6 +223,26 @@ def _discard_frames(cap, count: int) -> None:
         cap.read()
 
 
+# 驅動（V4L2）在沒有人讀的時候留著的舊影格張數。OpenCV 的 V4L2 預設 4 個緩衝，
+# 多丟 1 張當保險，代價是多等一張影格的時間。
+STALE_FRAMES = 5
+
+
+def _drop_stale_frames(cap, count: int = STALE_FRAMES) -> None:
+    """丟掉緩衝裡在等待期間留下的舊影格，讓第一幀是現在的畫面。
+
+    每段開始前操作者要按 Enter、填量角器，這段時間沒有人讀相機，緩衝裡留著的
+    是上一段結束時的畫面。2026-12-10 實機 411409 的 tilt-left-2：前 4 幀的
+    θ_sym 是 −14°（上一段右傾），第 5 幀才跳到 +25°，第一張快照拍到的也是右傾。
+    mina 上 440 段裡有 95 段剛好在第 4、5 幀之間跳 5° 以上。
+
+    用 grab 不用 read：只要丟掉，不必解碼。讀失敗就停，掉線交給錄製迴圈處理。
+    """
+    for _ in range(count):
+        if not cap.grab():
+            return
+
+
 def _run_once(args) -> None:
     calib = StereoCalibrationResult.load(args.calibration)
     _step(f"標定檔 {args.calibration}（基線 {calib.baseline_mm:.2f} mm，"
@@ -403,6 +423,7 @@ def _record(engine, calib, cap, args, baseline, log, snapshots,
     """
     judge = _make_judge(args, baseline)
     display.begin()
+    _drop_stale_frames(cap)
     started_at = time.perf_counter()
     ca_window = RollingAngle(args.window)
     sym_window = RollingAngle(args.window)
@@ -879,6 +900,7 @@ def _collect_baseline(
     """
     collector = BaselineCollector()
     display.begin()
+    _drop_stale_frames(cap)
     start = time.perf_counter()
     saved_a_rejected_frame = False
     retry = CameraRetry(args.camera)

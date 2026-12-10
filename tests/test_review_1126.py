@@ -90,6 +90,7 @@ def test_record_marks_a_ctrl_c_stop(tmp_path, monkeypatch):
 
     monkeypatch.setattr(posture, "_measure_once", stop)
     monkeypatch.setattr(posture, "_make_judge", lambda *a: None)
+    monkeypatch.setattr(posture, "_drop_stale_frames", lambda cap: None)
     args = _plan_args(tmp_path, PLAN)
     recording = posture._record(None, None, None, args, None, None, None, 60.0)
     assert isinstance(recording, Recording) and recording.interrupted

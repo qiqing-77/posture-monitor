@@ -279,7 +279,44 @@ def read_rows(path: Path) -> tuple[list[dict], dict[str, str]]:
     rows = list(csv.DictReader(body))
     if not rows:
         raise ValueError(f"{path} 只有標題列，沒有資料。那一次量測可能沒跑起來")
+    rows = drop_stale_lead(rows, meta)
+    if not rows:
+        raise ValueError(f"{path} 只有開頭的舊影格，沒有這一段自己的資料")
     return rows, meta
+
+
+# 錄製開始前已經丟掉相機緩衝舊影格的 CSV，標頭會有這一列（2026-12-10 起）。
+STALE_FRAMES_MARK = "stale_frames_dropped"
+# 沒有那一列的舊檔，每段開頭這麼多幀是上一段留在緩衝裡的畫面（實機 V4L2 的 4 個緩衝）。
+STALE_LEAD_FRAMES = 4
+
+
+def has_stale_lead(meta: dict[str, str]) -> bool:
+    """這一段開頭是不是混著上一段的舊影格（2026-12-10 修正之前錄的）。
+
+    只認量測程式寫的檔：標頭第一列一定是 `captured_at`（實機 615 份全有）。
+    沒有標頭的 CSV 不是這個程式錄的，開頭有沒有舊影格不知道，不動它。
+    """
+    return "captured_at" in meta and STALE_FRAMES_MARK not in meta
+
+
+def drop_stale_lead(rows: list[dict], meta: dict[str, str]) -> list[dict]:
+    """舊檔去掉開頭的 4 幀。
+
+    修正前每段開始時先讀到相機緩衝裡上一段結束時的 4 張畫面：實機 440 段裡有
+    95 段剛好在第 4、5 幀之間 θ_sym 跳 5° 以上。那幾列的姿勢屬於上一段，算進
+    這一段的平均、略過率或判定都不對，所以在讀進來的地方統一拿掉。
+    靠 frame 欄而不是列數：被略過的幀也有一列，但沒有 frame 欄的話就照列數。
+    """
+    if not has_stale_lead(meta):
+        return rows
+    kept = []
+    for index, row in enumerate(rows, start=1):
+        frame = parse_number(row.get("frame", ""))
+        number = index if frame is None else frame
+        if number > STALE_LEAD_FRAMES:
+            kept.append(row)
+    return kept
 
 
 def _collect(rows: list[dict], column: str) -> np.ndarray:

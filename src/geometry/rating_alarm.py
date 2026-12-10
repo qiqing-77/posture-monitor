@@ -31,7 +31,6 @@ p 值只能當描述，報告會註明；受試者層級另列每人貢獻幾段
 """
 from __future__ import annotations
 
-import csv
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -41,7 +40,7 @@ from .rating_config import RatingConfig
 from .rating_import import KeyRow, RatingSet
 from .rating_stats import (BOOTSTRAP_REPS, Interval, TwoByTwo, bootstrap, icc2,
                            kappa, kappa_method, mcnemar_exact)
-from .session_analysis import parse_number
+from .session_analysis import parse_number, read_rows
 
 METHODS = ("relative", "absolute")
 METHOD_NAMES = {"relative": "相對基準線", "absolute": "絕對標準"}
@@ -118,9 +117,11 @@ class SystemCall:
 
 
 def _read_rows(path: Path) -> list[dict]:
-    lines = [line for line in Path(path).read_text(encoding="utf-8").splitlines()
-             if not line.startswith("#")]
-    return list(csv.DictReader(lines))
+    """逐幀的列。舊檔開頭的舊影格照 `read_rows` 去掉，系統判讀才與分析一致。"""
+    try:
+        return read_rows(Path(path))[0]
+    except ValueError:
+        return []
 
 
 def relative_call(rows: list[dict], alarm_share: float) -> SystemCall:

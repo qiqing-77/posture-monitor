@@ -32,6 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .recording import Snapshots
+from .session_analysis import STALE_LEAD_FRAMES, has_stale_lead
 
 # snapshot_name 的格式：幀號_t秒數s_ca角度_判定.png
 _SNAPSHOT = re.compile(
@@ -163,8 +164,13 @@ def find_items(paths: list[Path], per_segment: int = 0,
         elif overlay_only:
             overlay.append(segment)
         found = []
+        stale = has_stale_lead(meta)
         for name in raw_names | overlay_only:
             parsed = parse_snapshot_name(name)
+            # 舊檔的第一張快照拍的是上一段留在相機緩衝裡的畫面（2026-12-10），
+            # 評分者與標註者看到的會是上一個姿勢。
+            if stale and int(parsed["frame"]) <= STALE_LEAD_FRAMES:
+                continue
             image = (raw if name in raw_names else shots) / name
             found.append((int(parsed["frame"]), image, parsed))
         found.sort(key=lambda f: f[0])

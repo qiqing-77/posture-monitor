@@ -116,7 +116,10 @@ def metadata_lines(
     基準的數值跟著檔名一起記。只記檔名的話，那份基準日後被覆蓋就再也對不回來，
     而 `--overwrite` 存在就代表它會被覆蓋。
     """
-    lines = [f"# captured_at={datetime.now().isoformat(timespec='seconds')}"]
+    # stale_frames_dropped：錄製開始前已丟掉相機緩衝裡的舊影格（2026-12-10）。
+    # 沒有這一列的舊檔，讀取端會去掉每段開頭 4 幀（`session_analysis.drop_stale_lead`）。
+    lines = [f"# captured_at={datetime.now().isoformat(timespec='seconds')}",
+             "# stale_frames_dropped=1"]
     for key, value in (("subject", subject), ("condition", condition)):
         if value:
             lines.append(f"# {key}={value}")

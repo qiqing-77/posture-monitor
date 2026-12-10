@@ -33,8 +33,9 @@ def _write(folder, name, *, subject="s01", condition="upright", trial=1, trip="T
     """一段合成 CSV。baseline=(θ_CA, θ_sym, 方位角) 代表這段有扣基準。"""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / name
-    lines = [f"# captured_at={captured_at}", f"# subject={subject}",
-             f"# condition={condition}", f"# trial={trial}"]
+    # stale_frames_dropped：當成修正之後錄的，開頭不會被去掉 4 幀。
+    lines = [f"# captured_at={captured_at}", "# stale_frames_dropped=1",
+             f"# subject={subject}", f"# condition={condition}", f"# trial={trial}"]
     if baseline is not None:
         lines += ["# baseline_file=b.json",
                   f"# baseline_theta_ca_deg={baseline[0]}",

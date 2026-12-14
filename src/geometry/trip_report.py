@@ -42,7 +42,8 @@ def _meta(row_summary, key) -> str:
 
 def _limits_line() -> str:
     return ("略過率上限 θ_CA {:.0f}%、θ_sym {:.0f}%、θ_KA {:.0f}%（沿用 θ_CA）；超過的標"
-            "「附註納入」照樣進主要結果，轉身（方位角漂超過 10°）一律作廢。").format(
+            "「附註納入」照樣進主要結果，轉身（方位角漂超過 10°）一律作廢；"
+            "一張有效幀都沒有的標「無資料」，主要結果與敏感度分析都不收。").format(
         AXIS_LIMITS["θ_CA"] * 100, AXIS_LIMITS["θ_sym"] * 100, AXIS_LIMITS["θ_KA"] * 100)
 
 

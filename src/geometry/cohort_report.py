@@ -46,10 +46,10 @@ _SESSION_COLUMNS = (
 )
 
 # 逐段表每一欄的寬度。手寫而不是照內容算，因為量測之間的數字量級差不多，
-# 固定寬度在不同批資料之間才對得起來。
+# 固定寬度在不同批資料之間才對得起來。「略過」最長是「100% θ_sym無資料 偏高」。
 _COLUMNS = (
     ("受試者", 12), ("姿勢", 12), ("次", 4), ("θ_CA", 20), ("單幀散佈", 12),
-    ("θ_sym", 10), ("θ_KA", 10), ("可用", 12), ("略過", 12), ("超標", 8),
+    ("θ_sym", 10), ("θ_KA", 10), ("可用", 12), ("略過", 22), ("超標", 8),
     ("距離", 10), ("方位角", 8),
 )
 
@@ -147,16 +147,23 @@ def _inclusion(rate: float, axis: str, turn, repeated: bool = False) -> str:
 
 
 def _flag(r: dict) -> str:
-    """略過那一格後面的字：重量不算、作廢、無資料、偏高（附註納入），沒事就空的。"""
-    if r.get("theta_ca_inclusion") == _REPEATED:
+    """略過那一格後面的字：重量不算、作廢、無資料、偏高（附註納入），沒事就空的。
+
+    無資料分軸寫：只有 θ_sym 沒有值時 θ_CA 照樣進統計，整列寫「無資料」會讓人
+    以為 θ_CA 也沒收，而且會蓋掉 θ_CA 自己的「偏高」。
+    """
+    ca, sym = r.get("theta_ca_inclusion"), r.get("theta_sym_inclusion")
+    if ca == _REPEATED:
         return " 重量"
-    if r.get("theta_ca_inclusion") == VOID:
+    if ca == VOID:
         return " 作廢"
-    if NO_DATA in (r.get("theta_ca_inclusion"), r.get("theta_sym_inclusion")):
+    if ca == NO_DATA and sym == NO_DATA:
         return " 無資料"
-    if NOTED in (r.get("theta_ca_inclusion"), r.get("theta_sym_inclusion")):
-        return " 偏高"
-    return ""
+    words = [f"{axis}無資料" for axis, status in (("θ_CA", ca), ("θ_sym", sym))
+             if status == NO_DATA]
+    if NOTED in (ca, sym):
+        words.append("偏高")
+    return "".join(" " + word for word in words)
 
 
 def _column(summary, name: str):
@@ -189,7 +196,7 @@ def sessions_table(rows: list[dict]) -> str:
     out = _table(_COLUMNS, body)
     # 說明只在真的有那種列時才印。沒有東西被標卻印一行解釋，讀的人會回頭
     # 找它在哪裡。
-    flags = {_flag(r).strip() for r in rows} - {""}
+    flags = {word for r in rows for word in _flag(r).split()}
     if flags:
         out.append("")
     if "偏高" in flags:
@@ -202,6 +209,10 @@ def sessions_table(rows: list[dict]) -> str:
     if "作廢" in flags:
         out.append("  標「作廢」的是方位角相對參考值漂了 10° 以上的段落（受試者轉身），"
                    "不列入統計，略過率放寬也不收。")
+    if any(flag.endswith("無資料") for flag in flags):
+        out.append("  標「無資料」的是一張有效幀都沒有的段落（略過率 100%），沒有值可以納入，"
+                   "主要結果與敏感度分析都不收；整段沒有值時方位角也算不出來，判不了轉身。"
+                   "前面寫了 θ_CA 或 θ_sym 的，只有那一軸沒有值，另一軸照常。")
     return "\n".join(out)
 
 

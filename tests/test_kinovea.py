@@ -269,6 +269,42 @@ def test_images_that_cannot_be_compared_are_counted_with_their_reason(tmp_path):
     assert "沒納入" in text and "系統那一幀被略過" in text
 
 
+def test_an_old_pack_image_of_a_stale_lead_frame_names_the_real_reason(tmp_path):
+    """2026-12-10 之前的包可能收了舊檔第 1–4 幀的快照，那是上一段的畫面。
+
+    `read_rows` 已經把那幾幀拿掉，所以對不回去；原因要寫舊影格，不是「CSV 缺幀」，
+    否則讀報告的人會去查 CSV 是不是壞了。真的缺幀的照舊寫 CSV 裡沒有這一幀。
+    """
+    root = _subjects(tmp_path / "data", count=1)
+    out, _, key_path = _export(tmp_path, root)
+    lines = key_path.read_text(encoding="utf-8").splitlines()
+    comments = [line for line in lines if line.startswith("#")]
+    rows = list(csv.DictReader([line for line in lines if not line.startswith("#")]))
+    old = next(r for r in rows if r["condition"] == "tilt-left")
+    missing = next(r for r in rows if r["condition"] == "tilt-right")
+    old["frame"], missing["frame"] = "3", "9999"
+    with key_path.open("w", newline="", encoding="utf-8") as handle:
+        handle.write("".join(line + "\n" for line in comments))
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(rows)
+    old_csv = Path(old["segment_csv"])
+    old_csv.write_text(old_csv.read_text(encoding="utf-8").replace(
+        "# stale_frames_dropped=1\n", ""), encoding="utf-8")    # 修正前錄的舊檔
+    sheet = _sheet(out)
+    sheet_rows = list(csv.DictReader(sheet.read_text(encoding="utf-8").splitlines()))
+    for row in sheet_rows:
+        row[COLUMN] = "5"
+    with sheet.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(sheet_rows[0]))
+        writer.writeheader()
+        writer.writerows(sheet_rows)
+    report = analyse(read_annotations([out], load_key(key_path)), load_key(key_path))
+    reasons = {i.blind_id: i.reason for i in report.images}
+    assert reasons[old["blind_id"]] == "上一段留在相機緩衝裡的舊影格，不屬於這一段"
+    assert reasons[missing["blind_id"]] == "CSV 裡沒有這一幀"
+
+
 def test_two_annotators_are_averaged_per_image(tmp_path):
     root = _subjects(tmp_path / "data", count=1)
     out, _, key_path = _export(tmp_path, root, annotators=("K1", "K2"))

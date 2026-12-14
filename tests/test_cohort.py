@@ -9,6 +9,8 @@ import pytest
 from geometry.cohort import UNLABELLED, Cohort, Separation, collect
 from geometry.cohort_report import (separation_text, session_rows,
                                     sessions_table, to_csv, to_text)
+from geometry.terminal import display_width
+from geometry.trips import NO_DATA, NOTED
 
 _HEADER = (
     "frame,elapsed_s,usable,reject_reason,theta_ca_deg,theta_sym_deg,"
@@ -169,6 +171,45 @@ def test_a_clean_session_is_not_flagged(tmp_path):
     cohort = _cohort(tmp_path, dict(subject="A", condition="upright",
                                     ca=0.0, frames=60, rejected=2))
     assert "偏高" not in sessions_table(session_rows(cohort))
+
+
+def test_one_axis_without_data_is_named_and_keeps_the_other_axis_flag(tmp_path):
+    """只有 θ_sym 沒有值時 θ_CA 照樣進統計：寫「θ_sym無資料」，θ_CA 的偏高不能被蓋掉。"""
+    cohort = _cohort(tmp_path, dict(subject="A", condition="upright",
+                                    ca=0.0, frames=60, rejected=40))
+    rows = session_rows(cohort)
+    rows[0]["theta_ca_inclusion"] = NOTED
+    rows[0]["theta_sym_inclusion"] = NO_DATA
+    table = sessions_table(rows)
+    line = next(line for line in table.splitlines() if line.startswith("A"))
+    assert "θ_sym無資料 偏高" in line
+    assert "標「無資料」" in table and "標「偏高」" in table
+
+
+def test_a_segment_with_no_data_on_both_axes_is_just_no_data(tmp_path):
+    cohort = _cohort(tmp_path, dict(subject="A", condition="upright",
+                                    ca=0.0, frames=60))
+    rows = session_rows(cohort)
+    rows[0]["theta_ca_inclusion"] = rows[0]["theta_sym_inclusion"] = NO_DATA
+    table = sessions_table(rows)
+    line = next(line for line in table.splitlines() if line.startswith("A"))
+    assert " 無資料" in line
+    assert "θ_CA無資料" not in line and "θ_sym無資料" not in line
+    assert "標「無資料」" in table
+    assert "標「偏高」" not in table
+
+
+def test_the_rejection_column_stays_aligned_with_the_longest_flag(tmp_path):
+    """「略過」欄最長的字是「100% θ_sym無資料 偏高」，放得下才不會把後面的欄推歪。"""
+    cohort = _cohort(tmp_path,
+                     dict(subject="A", condition="upright", ca=0.0, frames=60),
+                     dict(subject="B", condition="upright", ca=0.0, frames=60))
+    rows = session_rows(cohort)
+    rows[0]["rejection_rate"] = 1.0
+    rows[0]["theta_ca_inclusion"], rows[0]["theta_sym_inclusion"] = NOTED, NO_DATA
+    lines = [line for line in sessions_table(rows).splitlines()
+             if line.startswith(("A", "B"))]
+    assert len({display_width(line) for line in lines}) == 1
 
 
 # ---- 判定 --------------------------------------------------------------

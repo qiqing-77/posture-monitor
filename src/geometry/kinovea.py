@@ -37,7 +37,8 @@ import numpy as np
 from .rating_import import find_rating_files, read_key
 from .rating_pack import PackResult, find_items, write_pack
 from .rating_stats import Interval, bootstrap
-from .session_analysis import correlation, parse_number, read_rows
+from .session_analysis import (STALE_LEAD_FRAMES, correlation, has_stale_lead,
+                               parse_number, read_rows)
 from .study import is_tilt
 
 COLUMN = "kinovea_shoulder_deg"
@@ -231,7 +232,11 @@ def match_images(annotated: AnnotationSet, key: dict) -> list[Image]:
         protractor = _signed_protractor(meta, row_key.condition)
         row = frames.get(base["frame"])
         reason, system = "", None
-        if row is None:
+        if row is None and has_stale_lead(meta) and base["frame"] <= STALE_LEAD_FRAMES:
+            # 2026-12-10 之前產生的包可能收了舊檔開頭的快照。那張拍到的是上一段留在
+            # 相機緩衝裡的畫面，`read_rows` 已經把那幾幀拿掉，不是 CSV 缺幀。
+            reason = "上一段留在相機緩衝裡的舊影格，不屬於這一段"
+        elif row is None:
             reason = "CSV 裡沒有這一幀"
         elif str(row.get("usable", "")).strip().lower() not in ("1", "true"):
             reason = "系統那一幀被略過（沒有有效角度）"

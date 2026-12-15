@@ -15,7 +15,8 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import lru_cache
 
 import cv2
 import numpy as np
@@ -82,8 +83,17 @@ SIDE = 14
 LABEL_COLOUR = (150, 150, 150)
 VALUE_COLOUR = (235, 235, 235)
 GRID_ROW = LABEL_SIZE + LABEL_GAP + VALUE_SIZE
-# 最常見的情況（角度一列、情境一列、沒有動作提示）剛好是這麼高。
-PANEL_HEIGHT = PANEL_PAD * 2 + GRID_ROW * 2 + ROW_GAP
+# 面板高度的下限。引導預覽與量測面板共用同一個高度（見 `shared_height`），
+# study 從倒數切到量測時視窗才不會忽高忽矮；1280 寬時兩者都剛好是這麼高。
+PANEL_HEIGHT = 150
+# 引導預覽：指示文字置左，倒數秒數放大放右邊。指示一律預留 PREVIEW_LINES 行，
+# 句子長短不同時版面不動。
+PREVIEW_SIZE = 23
+PREVIEW_GAP = 9
+PREVIEW_LINES = 3
+PREVIEW_COLOUR = (240, 240, 240)
+COUNT_SIZE = 56
+GO = (90, 205, 90)
 # 轉身超過這麼多度就標出來。基準與量測之間受試者轉了身，扣基準就不再有意義，
 # 而 2026-09-29 那次是事後才發現的。
 TURNED_LIMIT_DEG = TURN_LIMIT_DEG
@@ -211,22 +221,36 @@ def _fmt(value: float | None, digits: int = 1, suffix: str = "",
     return f"{value:{sign}.{digits}f}{suffix}"
 
 
-def _preview_lines(text: str, width: int) -> list[str]:
-    """把預覽指示折成適合 640px 小視窗的短行。"""
-    if " " not in text:
-        return [text[i:i + width] for i in range(0, len(text), width)]
+def _wrap(text: str, ascii_text: str, painter: TextPainter, size: int,
+          limit: int) -> list[str]:
+    """照實際畫出來的寬度折行：中文逐字，英文逐詞。
+
+    先前照字數折（中文 26 字、英文 42 字），1280 寬時只用到左半邊，而中英文折出
+    來的行數不同，中文那邊還多一列空白。行首的標點併回上一行的行尾。
+    """
+    picked = painter.picked(text, ascii_text)
+    chinese = " " not in picked.strip()
+    units = list(picked) if chinese else picked.split()
+    joiner = "" if chinese else " "
     lines: list[str] = []
     line = ""
-    for word in text.split():
-        candidate = f"{line} {word}".strip()
-        if line and len(candidate) > width:
+    for unit in units:
+        candidate = f"{line}{joiner}{unit}" if line else unit
+        if line and painter.width(candidate, candidate, size) > limit:
             lines.append(line)
-            line = word
+            line = unit
         else:
             line = candidate
     if line:
         lines.append(line)
-    return lines
+    tidy: list[str] = []
+    for line in lines:
+        while tidy and line and line[0] in "，。、：；！？」）":
+            tidy[-1] += line[0]
+            line = line[1:]
+        if line:
+            tidy.append(line)
+    return tidy
 
 
 @dataclass(frozen=True)
@@ -334,35 +358,29 @@ def _action_row(view) -> list[tuple]:
                 zh += f" {max(0.0, view.phase_remaining_s):.0f}s"
                 en += f" {max(0.0, view.phase_remaining_s):.0f}s"
             fourth.append((zh, en, (90, 205, 90), TEXT_SIZE, True))
-    if view.keys:
-        fourth.append(("　".join(k for k, _ in view.keys),
-                       "  ".join(e for _, e in view.keys),
-                       DIM, TEXT_SIZE, False))
+    # 每個按鍵各自一段，視窗窄時才能在按鍵之間換行，而不是整串超出右邊。
+    fourth.extend((zh, en, DIM, TEXT_SIZE, False) for zh, en in view.keys)
     if (view.turned_deg is not None and abs(view.turned_deg) > TURNED_LIMIT_DEG):
         fourth.append(("請轉回正面", "FACE FRONT", MISPAIRED, TEXT_SIZE, True))
     return fourth
 
 
 def _preview_rows(view) -> list[list[tuple]]:
+    """引導預覽寫了什麼。怎麼擺見 `_preview_layout`。"""
     instruction = view.instruction or ("量測預覽", "Measurement preview")
-    zh_lines = _preview_lines(instruction[0], 26)
-    en_lines = _preview_lines(instruction[1], 42)
-    count = max(len(zh_lines), len(en_lines))
-    rows = [[("量測預覽", "Measurement preview", (90, 205, 90), STATE_SIZE, True)]]
-    # 中英文折出來的行數不一樣時，短的那一邊補空字串。畫的時候整列是空的就跳過，
-    # 不然中文會在指示下面多一列空白（2026-12-15 畫出來看到的）。
-    for index in range(count):
-        rows.append([(zh_lines[index] if index < len(zh_lines) else "",
-                      en_lines[index] if index < len(en_lines) else "",
-                      DIM, TEXT_SIZE, False)])
+    rows = [[(instruction[0], instruction[1], PREVIEW_COLOUR, PREVIEW_SIZE, False)]]
     if view.remaining_s is not None:
-        left = max(0.0, view.remaining_s)
-        rows.append([("剩 %.0fs" % left, "%.0fs left" % left,
-                     DIM, TEXT_SIZE, False)])
-    if view.keys:
-        rows.append([("　".join(k for k, _ in view.keys),
-                      "  ".join(e for _, e in view.keys), DIM, TEXT_SIZE, False)])
+        left = f"{max(0.0, view.remaining_s):.0f}s"
+        rows.append([(left, left, GO, COUNT_SIZE, True)])
+    rows.append(_preview_footer(view))
     return rows
+
+
+def _preview_footer(view) -> list[tuple]:
+    """最下面一列與量測面板同一個樣式：綠色的狀態，接著灰色的按鍵。"""
+    footer = [("量測預覽", "Measurement preview", GO, TEXT_SIZE, True)]
+    footer.extend((zh, en, DIM, TEXT_SIZE, False) for zh, en in view.keys)
+    return footer
 
 
 def panel_rows(view) -> list[list[tuple]]:
@@ -417,8 +435,21 @@ def _flow(items, row, y, width, painter) -> int:
     return y + height + ROW_GAP if height else y
 
 
-def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem], int]:
-    """面板上每段字的位置，以及面板要多高。
+def _footer(row, width: int, painter) -> tuple[list[TextItem], int]:
+    """最下面那一列。先在 y=0 排好，量出高度，再整列往下移到面板底部。"""
+    items: list[TextItem] = []
+    end = _flow(items, row, 0, width, painter)
+    used = end - ROW_GAP if end else 0
+    return items, used
+
+
+def _place_footer(items, footer, used, height) -> list[TextItem]:
+    top = height - PANEL_PAD - used
+    return items + [replace(item, y=item.y + top) for item in footer]
+
+
+def _metric_layout(view, width: int, painter) -> tuple[list[TextItem], list[TextItem], int, int]:
+    """量測面板。回傳（上半部、最下面一列、最下面一列的高度、至少要多高）。
 
     數值畫成表格：欄寬一律相同，取所有格子裡最寬的那一格（標題或 `reserve`），
     兩組各自換行，所以上下兩列的欄位對齊。寬的視窗狀態詞放在表格左邊；放不下
@@ -426,12 +457,6 @@ def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem]
     時「37s left」只剩半截）。
     """
     items: list[TextItem] = []
-    if not view.show_metrics:
-        y = PANEL_PAD
-        for row in _preview_rows(view):
-            y = _flow(items, row, y, width, painter)
-        return items, max(PANEL_HEIGHT, y - ROW_GAP + PANEL_PAD)
-
     angles, context = metric_cells(view)
     groups = [g for g in (angles, context) if g]
     column = max(
@@ -477,10 +502,76 @@ def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem]
                                   size=VALUE_SIZE, bold=cell.alarm))
         y += GRID_ROW + ROW_GAP
 
-    action = _action_row(view)
-    if action:
-        y = _flow(items, action, y, width, painter)
-    return items, max(PANEL_HEIGHT, y - ROW_GAP + PANEL_PAD)
+    footer, used = _footer(_action_row(view), width, painter)
+    needed = y + used + PANEL_PAD if used else y - ROW_GAP + PANEL_PAD
+    return items, footer, used, needed
+
+
+def _preview_layout(view, width: int, painter) -> tuple[list[TextItem], list[TextItem], int, int]:
+    """引導預覽。指示文字置左，倒數秒數放大放右邊，最下面一列與量測面板相同。
+
+    右邊那一塊不管有沒有秒數都留著：等操作者按鍵時沒有秒數，倒數時有，留不留
+    的話指示文字會在兩個階段之間重新折行。
+    """
+    items: list[TextItem] = []
+    instruction = view.instruction or ("量測預覽", "Measurement preview")
+    count_width = painter.width("00s", "00s", COUNT_SIZE, True) + 24
+    limit = width - 2 * SIDE - count_width - 16
+    lines = _wrap(*instruction, painter, PREVIEW_SIZE, limit)
+    y = PANEL_PAD
+    for line in lines:
+        items.append(TextItem(x=SIDE, y=y, text=line, ascii_text=line,
+                              colour=PREVIEW_COLOUR, size=PREVIEW_SIZE))
+        y += PREVIEW_SIZE + PREVIEW_GAP
+    step = PREVIEW_SIZE + PREVIEW_GAP
+    area = max(PREVIEW_LINES, len(lines)) * step - PREVIEW_GAP
+    if view.remaining_s is not None:
+        left = f"{max(0.0, view.remaining_s):.0f}s"
+        # 對齊預留的那幾行的正中間，不是實際行數的中間，句子長短不同時秒數才不跳。
+        # 往上挪 6px 是因為字框上緣留了空白，照字框置中看起來偏低。
+        middle = PANEL_PAD + (PREVIEW_LINES * step - PREVIEW_GAP) // 2
+        items.append(TextItem(
+            x=width - SIDE - painter.width(left, left, COUNT_SIZE, True),
+            y=max(PANEL_PAD, middle - COUNT_SIZE // 2 - 6),
+            text=left, ascii_text=left, colour=GO, size=COUNT_SIZE, bold=True))
+    footer, used = _footer(_preview_footer(view), width, painter)
+    needed = PANEL_PAD + area + 2 * ROW_GAP + used + PANEL_PAD
+    return items, footer, used, needed
+
+
+@lru_cache(maxsize=16)
+def shared_height(width: int, painter: TextPainter) -> int:
+    """這個寬度下，引導預覽與量測面板共用的高度。
+
+    兩種面板高度不同的話，study 從倒數切到量測時視窗會突然變矮。取「欄位最多的
+    量測面板」與「三行指示的預覽」兩者較高的那個；欄位比較少的面板補到這個高度，
+    多出來的空間留在內容與最下面一列之間。只跟寬度與字型有關，同一段量測裡不變。
+    """
+    from .live_view import LiveView
+
+    blank = np.zeros((1, 1, 3), dtype=np.uint8)
+    keys = (("[C] 重新歸零", "[C] Zero"), ("[Q] 離開", "[Q] Quit"))
+    fullest = LiveView(left_bgr=blank, right_bgr=None, left=None, right=None,
+                       theta_ka_offset_deg=0.0, theta_ca_offset_deg=0.0,
+                       remaining_s=0.0, window_size=30, turned_deg=99.0,
+                       mode="倒數", phase_remaining_s=10.0, keys=keys)
+    preview = LiveView.preview(frames=(blank, None), instruction=("", ""),
+                               remaining_s=0.0, keys=keys)
+    return max(PANEL_HEIGHT,
+               _metric_layout(fullest, width, painter)[3],
+               _preview_layout(preview, width, painter)[3])
+
+
+def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem], int]:
+    """面板上每段字的位置，以及面板要多高。
+
+    最下面一列（動作提示、按鍵）一律貼著面板底部，所以引導預覽與量測面板切換時
+    只有上半部的內容在換。內容放不下時面板照樣長高，不裁字。
+    """
+    layout = _metric_layout if view.show_metrics else _preview_layout
+    items, footer, used, needed = layout(view, width, painter)
+    height = max(shared_height(width, painter), needed)
+    return _place_footer(items, footer, used, height), height
 
 
 def panel_height(view, width: int = 1280, painter: TextPainter | None = None) -> int:

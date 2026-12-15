@@ -309,13 +309,16 @@ def test_a_column_that_cannot_be_measured_keeps_its_place():
 
 
 def test_the_panel_grows_instead_of_clipping_the_last_row():
-    """列數會變，高度寫死的話被裁掉的正好是只在出事時才出現的那一列。"""
+    """高度平常是共用的固定值，但內容放不下時要長高，不能裁掉最後一列，
+    而被裁掉的正好是只在出事時才出現的那一列。"""
     calm = view(distance_mm=660.0)
+    many_keys = tuple((f"[{c}] 動作", f"[{c}] Action number {c}") for c in "ABCDEFGHIJ")
     loud = view(turned_deg=40.0, drop_mm=18.0, drop_threshold_mm=12.0,
-                distance_mm=660.0, keys=(("[Q] 離開", "[Q] Quit"),))
-    assert overlay.panel_height(calm) == overlay.PANEL_HEIGHT
-    assert overlay.panel_height(loud) > overlay.PANEL_HEIGHT
-    assert overlay.render_panel(loud, 1280, ASCII).shape[0] == overlay.panel_height(loud)
+                distance_mm=660.0, keys=many_keys)
+    assert overlay.panel_height(calm, 640, ASCII) == overlay.shared_height(640, ASCII)
+    assert overlay.panel_height(loud, 640, ASCII) > overlay.shared_height(640, ASCII)
+    assert (overlay.render_panel(loud, 640, ASCII).shape[0]
+            == overlay.panel_height(loud, 640, ASCII))
 
 
 def test_once_says_single_frame_rather_than_unknown():
@@ -562,7 +565,72 @@ def test_the_preview_has_no_blank_line_when_the_languages_wrap_differently():
     if not zh.chinese:
         pytest.skip("這台機器沒有中日韓字型")
     items, _ = overlay.panel_layout(v, 640, zh)
-    ys = sorted(item.y for item in items)
-    gaps = {b - a for a, b in zip(ys, ys[1:])}
-    assert max(gaps) <= overlay.STATE_SIZE + overlay.ROW_GAP
+    lines = [item for item in items if item.size == overlay.PREVIEW_SIZE]
+    assert len(lines) == 1
     assert all(zh.picked(item.text, item.ascii_text).strip() for item in items)
+
+
+# ---- 引導預覽與統一高度（2026-12-15）-------------------------------------
+
+def _guided(**overrides):
+    values = dict(show_metrics=False, remaining_s=5.0,
+                  instruction=("肩膀不要動，只把下巴往前推出去，像看不清楚螢幕那樣。"
+                               "背部維持貼著椅背，視線仍然看向正前方。",
+                               "Hold the head forward posture, look straight ahead, "
+                               "and do not watch the screen."),
+                  keys=(("[Q] 離開", "[Q] Quit"),))
+    values.update(overrides)
+    return view(**values)
+
+
+@pytest.mark.parametrize("width", [640, 1280])
+def test_the_preview_and_the_measurement_panel_are_the_same_height(width):
+    """study 從倒數切到量測時視窗不該忽高忽矮。"""
+    for painter in (ASCII, TextPainter(lang="zh"), TextPainter(lang="en")):
+        preview = overlay.panel_height(_guided(), width, painter)
+        measuring = overlay.panel_height(
+            view(keys=(("[Q] 離開", "[Q] Quit"),), remaining_s=20.0), width, painter)
+        sparse = overlay.panel_height(view(), width, painter)
+        assert preview == measuring == sparse
+
+
+def test_a_short_or_long_instruction_keeps_the_same_layout():
+    painter = TextPainter(lang="en")
+    short = overlay.panel_layout(_guided(instruction=("坐好", "Sit")), 1280, painter)
+    long_ = overlay.panel_layout(_guided(), 1280, painter)
+    assert short[1] == long_[1]
+    count = lambda items: [(i.x, i.y) for i in items if i.size == overlay.COUNT_SIZE]
+    assert count(short[0]) == count(long_[0])
+
+
+def test_the_bottom_row_sits_in_the_same_place_in_both_panels():
+    """最下面一列的位置相同，兩種面板切換時只有上半部的內容在換。"""
+    painter = TextPainter(lang="en")
+    keys = (("[Q] 離開", "[Q] Quit"),)
+    for width in (640, 1280):
+        guided, _ = overlay.panel_layout(_guided(keys=keys), width, painter)
+        measuring, _ = overlay.panel_layout(view(keys=keys), width, painter)
+        find = lambda items: next(i.y for i in items if i.ascii_text == "[Q] Quit")
+        assert find(guided) == find(measuring)
+
+
+def test_the_instruction_is_left_aligned_and_the_countdown_is_on_the_right():
+    painter = TextPainter(lang="en")
+    items, _ = overlay.panel_layout(_guided(), 1280, painter)
+    lines = [i for i in items if i.size == overlay.PREVIEW_SIZE]
+    count = next(i for i in items if i.size == overlay.COUNT_SIZE)
+    assert {i.x for i in lines} == {overlay.SIDE}
+    assert count.text == "5s" and count.x > 1280 // 2
+    for line in lines:
+        assert line.x + painter.width(line.text, line.ascii_text, line.size) < count.x
+
+
+def test_the_instruction_wraps_by_width_not_by_character_count():
+    """先前中文固定 26 字一行，1280 寬時只用到左半邊。"""
+    zh = TextPainter(lang="zh")
+    if not zh.chinese:
+        pytest.skip("這台機器沒有中日韓字型")
+    items, _ = overlay.panel_layout(_guided(), 1280, zh)
+    lines = [i for i in items if i.size == overlay.PREVIEW_SIZE]
+    assert len(lines) <= 2
+    assert not any(i.text[0] in "，。、" for i in lines)

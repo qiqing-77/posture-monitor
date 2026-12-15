@@ -634,3 +634,51 @@ def test_the_instruction_wraps_by_width_not_by_character_count():
     lines = [i for i in items if i.size == overlay.PREVIEW_SIZE]
     assert len(lines) <= 2
     assert not any(i.text[0] in "，。、" for i in lines)
+
+
+# ---- 狀態標籤（2026-12-15）---------------------------------------------
+
+@pytest.mark.parametrize("width", [640, 1280])
+def test_the_badge_is_the_same_size_whatever_the_state(width):
+    """標籤寬度照最寬的狀態詞量，判定一變後面的表格不能跟著動。"""
+    painter = TextPainter(lang="en")
+    badges = [overlay.panel_badge(view(state=s), width, painter) for s in Posture]
+    badges.append(overlay.panel_badge(view(judging=False), width, painter))
+    assert len({(b.x0, b.y0, b.x1, b.y1) for b in badges}) == 1
+
+
+def test_the_badge_and_the_top_strip_take_the_state_colour():
+    for posture in Posture:
+        band = overlay.render_panel(view(state=posture), 1280, ASCII)
+        badge = overlay.panel_badge(view(state=posture), 1280, ASCII)
+        colour = overlay.STATE_COLOURS[posture]
+        assert tuple(int(c) for c in band[0, 640]) == colour
+        # 左邊色條是實的狀態色，標籤裡面是淡的。
+        bar = band[(badge.y0 + badge.y1) // 2, badge.x0 + 1]
+        assert tuple(int(c) for c in bar) == colour
+        inside = band[badge.y0 + 2, (badge.x0 + badge.x1) // 2]
+        assert tuple(int(c) for c in inside) == badge.fill() != colour
+
+
+def test_the_guided_preview_has_no_badge_or_strip():
+    """引導預覽不判定，畫上狀態色會被讀成有判定結果。"""
+    v = view(show_metrics=False, instruction=("坐好", "Sit"), remaining_s=3.0)
+    assert overlay.panel_badge(v, 1280, ASCII) is None
+    band = overlay.render_panel(v, 1280, ASCII)
+    assert tuple(int(c) for c in band[0, 640]) == overlay.PANEL_BG
+
+
+@pytest.mark.parametrize("width", [640, 1280])
+def test_the_badge_does_not_touch_the_table(width):
+    for painter in (ASCII, TextPainter(lang="zh"), TextPainter(lang="en")):
+        v = view(theta_ca_offset_deg=1.0, theta_ka_offset_deg=0.0, remaining_s=9.0)
+        badge = overlay.panel_badge(v, width, painter)
+        items, _ = overlay.panel_layout(v, width, painter)
+        word = next(i for i in items if i.size == overlay.STATE_SIZE)
+        assert badge.x0 <= word.x
+        assert word.x + painter.width(word.text, word.ascii_text, word.size, True) <= badge.x1
+        for item in items:
+            if item.size in (overlay.LABEL_SIZE, overlay.VALUE_SIZE):
+                beside = item.x > badge.x1
+                below = item.y > badge.y1
+                assert beside or below, (width, item.ascii_text)

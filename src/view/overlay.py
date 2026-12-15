@@ -94,6 +94,17 @@ PREVIEW_LINES = 3
 PREVIEW_COLOUR = (240, 240, 240)
 COUNT_SIZE = 56
 GO = (90, 205, 90)
+PANEL_BG = (28, 28, 28)
+# 狀態詞放在淡底色的圓角標籤裡，左邊一條狀態色細條，面板最上緣再一條狀態色線。
+# 實心標籤試過（2026-12-15），「未知」的白色方塊在深色面板上比「超標」還搶眼。
+# 標籤寬度照最寬的狀態詞量，判定一變標籤大小與後面的表格都不動。
+BADGE_PAD = 14          # 字到標籤左右邊緣（左邊另有色條佔 4px）
+BADGE_ABOVE = 5         # 標籤上緣在字框上方多少
+BADGE_BELOW = 10        # 標籤下緣在字框下方多少（字框下面還有降部，留多一點）
+BADGE_TINT = 0.22       # 底色是面板色往狀態色走多少
+BADGE_RADIUS = 8
+BADGE_BAR = 4
+TOP_STRIP = 3
 # 轉身超過這麼多度就標出來。基準與量測之間受試者轉了身，扣基準就不再有意義，
 # 而 2026-09-29 那次是事後才發現的。
 TURNED_LIMIT_DEG = TURN_LIMIT_DEG
@@ -448,8 +459,23 @@ def _place_footer(items, footer, used, height) -> list[TextItem]:
     return items + [replace(item, y=item.y + top) for item in footer]
 
 
-def _metric_layout(view, width: int, painter) -> tuple[list[TextItem], list[TextItem], int, int]:
-    """量測面板。回傳（上半部、最下面一列、最下面一列的高度、至少要多高）。
+@dataclass(frozen=True)
+class Badge:
+    """狀態詞後面那塊標籤：左上角、右下角與狀態色。"""
+
+    x0: int
+    y0: int
+    x1: int
+    y1: int
+    colour: tuple[int, int, int]
+
+    def fill(self) -> tuple[int, int, int]:
+        return tuple(int(round(b + (c - b) * BADGE_TINT))
+                     for b, c in zip(PANEL_BG, self.colour))
+
+
+def _metric_layout(view, width: int, painter):
+    """量測面板。回傳（上半部、最下面一列、最下面一列的高度、至少要多高、標籤）。
 
     數值畫成表格：欄寬一律相同，取所有格子裡最寬的那一格（標題或 `reserve`），
     兩組各自換行，所以上下兩列的欄位對齊。寬的視窗狀態詞放在表格左邊；放不下
@@ -468,7 +494,9 @@ def _metric_layout(view, width: int, painter) -> tuple[list[TextItem], list[Text
     state = _state_cell(view)
     # 狀態詞那一塊的寬度照「所有可能的狀態詞」量，判定一變表格不會跟著左右移。
     words = list(STATE_WORDS.values()) + [("單幀量測", "Single frame")]
-    state_width = max(painter.width(zh, en, STATE_SIZE, True) for zh, en in words) + 28
+    word_width = max(painter.width(zh, en, STATE_SIZE, True) for zh, en in words)
+    badge_width = word_width + 2 * BADGE_PAD
+    state_width = badge_width + 18
 
     usable = width - 2 * SIDE
     beside = state_width + widest_group * column <= usable
@@ -483,13 +511,17 @@ def _metric_layout(view, width: int, painter) -> tuple[list[TextItem], list[Text
 
     y = PANEL_PAD
     if beside:
-        items.append(TextItem(x=SIDE, y=y + (grid_height - STATE_SIZE) // 2,
-                              text=state[0], ascii_text=state[1], colour=state[2],
-                              size=STATE_SIZE, bold=True))
+        word_y = y + (grid_height - STATE_SIZE) // 2
     else:
-        items.append(TextItem(x=SIDE, y=y, text=state[0], ascii_text=state[1],
-                              colour=state[2], size=STATE_SIZE, bold=True))
-        y += STATE_SIZE + ROW_GAP
+        # 標籤比字框高，放在表格上面時下面要讓出標籤多出來的那一截。
+        word_y = y + BADGE_ABOVE
+        y = word_y + STATE_SIZE + BADGE_BELOW + ROW_GAP
+    word = painter.width(state[0], state[1], STATE_SIZE, True)
+    items.append(TextItem(x=SIDE + (badge_width - word) // 2, y=word_y,
+                          text=state[0], ascii_text=state[1], colour=state[2],
+                          size=STATE_SIZE, bold=True))
+    badge = Badge(SIDE, word_y - BADGE_ABOVE, SIDE + badge_width,
+                  word_y + STATE_SIZE + BADGE_BELOW, state[2])
 
     for line in lines:
         for index, cell in enumerate(line):
@@ -504,10 +536,10 @@ def _metric_layout(view, width: int, painter) -> tuple[list[TextItem], list[Text
 
     footer, used = _footer(_action_row(view), width, painter)
     needed = y + used + PANEL_PAD if used else y - ROW_GAP + PANEL_PAD
-    return items, footer, used, needed
+    return items, footer, used, needed, badge
 
 
-def _preview_layout(view, width: int, painter) -> tuple[list[TextItem], list[TextItem], int, int]:
+def _preview_layout(view, width: int, painter):
     """引導預覽。指示文字置左，倒數秒數放大放右邊，最下面一列與量測面板相同。
 
     右邊那一塊不管有沒有秒數都留著：等操作者按鍵時沒有秒數，倒數時有，留不留
@@ -536,7 +568,8 @@ def _preview_layout(view, width: int, painter) -> tuple[list[TextItem], list[Tex
             text=left, ascii_text=left, colour=GO, size=COUNT_SIZE, bold=True))
     footer, used = _footer(_preview_footer(view), width, painter)
     needed = PANEL_PAD + area + 2 * ROW_GAP + used + PANEL_PAD
-    return items, footer, used, needed
+    # 引導預覽不判定，所以沒有狀態標籤，也沒有頂端色線。
+    return items, footer, used, needed, None
 
 
 @lru_cache(maxsize=16)
@@ -562,6 +595,11 @@ def shared_height(width: int, painter: TextPainter) -> int:
                _preview_layout(preview, width, painter)[3])
 
 
+def panel_badge(view, width: int, painter: TextPainter) -> Badge | None:
+    """狀態標籤的位置與顏色。引導預覽沒有。"""
+    return _metric_layout(view, width, painter)[4] if view.show_metrics else None
+
+
 def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem], int]:
     """面板上每段字的位置，以及面板要多高。
 
@@ -569,9 +607,26 @@ def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem]
     只有上半部的內容在換。內容放不下時面板照樣長高，不裁字。
     """
     layout = _metric_layout if view.show_metrics else _preview_layout
-    items, footer, used, needed = layout(view, width, painter)
+    items, footer, used, needed, _ = layout(view, width, painter)
     height = max(shared_height(width, painter), needed)
     return _place_footer(items, footer, used, height), height
+
+
+def _rounded(band, x0: int, y0: int, x1: int, y1: int, radius: int, colour) -> None:
+    """實心圓角矩形。cv2 沒有現成的，用兩個矩形加四個圓拼。"""
+    cv2.rectangle(band, (x0 + radius, y0), (x1 - radius, y1), colour, -1)
+    cv2.rectangle(band, (x0, y0 + radius), (x1, y1 - radius), colour, -1)
+    for cx, cy in ((x0 + radius, y0 + radius), (x1 - radius, y0 + radius),
+                   (x0 + radius, y1 - radius), (x1 - radius, y1 - radius)):
+        cv2.circle(band, (cx, cy), radius, colour, -1, cv2.LINE_AA)
+
+
+def draw_badge(band, badge: Badge, width: int) -> None:
+    """淡底標籤、左邊的色條，以及面板最上緣的狀態色線。"""
+    cv2.rectangle(band, (0, 0), (width - 1, TOP_STRIP - 1), badge.colour, -1)
+    _rounded(band, badge.x0, badge.y0, badge.x1, badge.y1, BADGE_RADIUS, badge.fill())
+    cv2.rectangle(band, (badge.x0, badge.y0 + BADGE_RADIUS // 2),
+                  (badge.x0 + BADGE_BAR - 1, badge.y1 - BADGE_RADIUS // 2), badge.colour, -1)
 
 
 def panel_height(view, width: int = 1280, painter: TextPainter | None = None) -> int:
@@ -584,7 +639,10 @@ def render_panel(view, width: int, painter: TextPainter) -> np.ndarray:
     """面板那一條帶子。"""
     items, height = panel_layout(view, width, painter)
     band = np.zeros((height, width, 3), dtype=np.uint8)
-    band[:, :] = (28, 28, 28)
+    band[:, :] = PANEL_BG
+    badge = panel_badge(view, width, painter)
+    if badge is not None:
+        draw_badge(band, badge, width)
     painter.paint(band, items)
     return band
 

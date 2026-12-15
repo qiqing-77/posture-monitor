@@ -254,6 +254,7 @@ fp32 推論已在 Jetson 上跑通（2026-09-21）：權重載入沒有任何一
 Jetson 上的安裝步驟：
 
 ```
+# torch2trt 只有 fp16 用得到，實機沒裝（2026-12-09 起不在範圍），這兩行可以跳過
 git clone https://github.com/NVIDIA-AI-IOT/torch2trt
 cd torch2trt && python3 setup.py install --user && cd ..
 
@@ -289,11 +290,11 @@ pip3 uninstall -y torch torchvision
 
 | 用途 | 指令 |
 |---|---|
-| 驗證安裝 | `python3 -c "import torch, torch2trt; print('ok')"` |
+| 驗證安裝 | `python3 -c "import torch; print(torch.__version__)"`（實機是 2.8.0） |
 | 核對關鍵點順序 | `python3 -c "import sys; sys.path.insert(0,'third_party/lightweight-human-pose-estimation.pytorch'); from modules.pose import Pose; print(Pose.kpt_names)"` |
 | CPU 驗證（不需要CUDA） | `python -m src.pose.cli benchmark --precision fp32 --device cpu --front-camera 0 --stereo-camera 0 --single-device --width 2560 --height 720 --frames 5 --warmup 2` |
-| 延遲基準（FP32） | `python -m src.pose.cli benchmark --precision fp32 --front-camera 1 --stereo-camera 0 --single-device --width 2560 --height 720` |
-| 延遲基準（FP16） | 同上改為 `--precision fp16`；第一次執行會花數分鐘建立TensorRT engine並存入快取 |
+| 延遲基準（FP32） | `python -m src.pose.cli benchmark --precision fp32 --front-camera 0 --stereo-camera 0 --single-device --width 2560 --height 720`（正面相機沒接，`--front-camera` 填雙目的 index） |
+| 延遲基準（FP16） | 同上改為 `--precision fp16`；未啟用，沒跑過。要啟用的話，第一次執行會花數分鐘建立TensorRT engine並存入快取 |
 | 精度比對 | `python -m src.pose.cli compare-precision --camera 0 --samples 30 --rmse-threshold-px 3.0` |
 
 ### 換模型時最容易錯的一件事
@@ -756,7 +757,7 @@ fp16／TensorRT 未啟用：實機沒裝 torch2trt，`pose/engine.py` 的 `_buil
 ### 已在實機確認的項目
 
 - **相機模式**（2026-09-21）：`probe` 量到 1280×480 @30.0fps、2560×720 @32.4fps、3840×1080 @15.5fps 三個原生並排模式。**已選定 2560×720**（每眼 1280×720）。這是只接雙目模組時量的，也就是現在的架設。
-- **權重可下載**（2026-09-21）：`checkpoint_iter_370000.pth` 已實際下載，84MB。
+- **權重可下載**（2026-09-21）：`checkpoint_iter_370000.pth` 已實際下載，88MB（87,959,810 位元組，約 84 MiB）。
 - **關鍵點順序**（2026-09-21）：上游 `Pose.kpt_names` 與 `pose/topology.py` 逐一相符，`neck` 在索引 1。
 - **權重載入**（2026-09-21）：`load_state()` 沒有任何 `Not found pre-trained parameters` 警告，0.4.1 年代的 state_dict 在 JetPack 6 的 PyTorch 上完全對得上。
 - **關鍵點解析格式**（2026-09-21 fp32 實跑）：`extract_keypoints`／`group_keypoints` 每列是 `(x, y, score, id)`、`stages_output[-2]` 是熱圖而 `[-1]` 是 PAF、`pose_entries` 用 `-1` 表示未偵測。之後 8 位受試者的量測都靠這條路徑算出角度。

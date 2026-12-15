@@ -95,15 +95,23 @@ PREVIEW_COLOUR = (240, 240, 240)
 COUNT_SIZE = 56
 GO = (90, 205, 90)
 PANEL_BG = (28, 28, 28)
-# 狀態詞放在淡底色的圓角標籤裡，左邊一條狀態色細條，面板最上緣再一條狀態色線。
-# 實心標籤試過（2026-12-15），「未知」的白色方塊在深色面板上比「超標」還搶眼。
-# 標籤寬度照最寬的狀態詞量，判定一變標籤大小與後面的表格都不動。
-BADGE_PAD = 14          # 字到標籤左右邊緣（左邊另有色條佔 4px）
+# 狀態詞放在實心的圓角標籤裡、白字，面板最上緣再一條同色的線，截圖縮小也一眼
+# 看得出判定。標籤寬度照最寬的狀態詞量，判定一變標籤大小與後面的表格都不動。
+#
+# 配色是 2026-12-15 用實機快照比過幾組之後使用者選的：直接拿 STATE_COLOURS 當底色
+# 的話「未知」是一塊亮白，在深色面板上比「超標」還搶眼；整組調暗又太沉。最後是
+# 綠、紅取中等亮度，「未知」與「單幀量測」用兩階灰，只有超標的紅最顯眼。
+# 這組只用在標籤與上緣線；骨架上的判定線段照舊用 STATE_COLOURS。
+BADGE_COLOURS = {                       # BGR：(底色, 字色)
+    Posture.OK: ((71, 160, 67), (250, 250, 250)),
+    Posture.OVER: ((53, 57, 229), (250, 250, 250)),
+    Posture.UNKNOWN: ((120, 120, 120), (250, 250, 250)),
+}
+SINGLE_FRAME_BADGE = ((88, 88, 88), (225, 225, 225))
+BADGE_PAD = 14          # 字到標籤左右邊緣
 BADGE_ABOVE = 5         # 標籤上緣在字框上方多少
 BADGE_BELOW = 10        # 標籤下緣在字框下方多少（字框下面還有降部，留多一點）
-BADGE_TINT = 0.22       # 底色是面板色往狀態色走多少
 BADGE_RADIUS = 8
-BADGE_BAR = 4
 TOP_STRIP = 3
 # 轉身超過這麼多度就標出來。基準與量測之間受試者轉了身，扣基準就不再有意義，
 # 而 2026-09-29 那次是事後才發現的。
@@ -461,17 +469,19 @@ def _place_footer(items, footer, used, height) -> list[TextItem]:
 
 @dataclass(frozen=True)
 class Badge:
-    """狀態詞後面那塊標籤：左上角、右下角與狀態色。"""
+    """狀態詞後面那塊標籤：左上角、右下角、底色與字色。"""
 
     x0: int
     y0: int
     x1: int
     y1: int
-    colour: tuple[int, int, int]
+    fill: tuple[int, int, int]
+    text: tuple[int, int, int]
 
-    def fill(self) -> tuple[int, int, int]:
-        return tuple(int(round(b + (c - b) * BADGE_TINT))
-                     for b, c in zip(PANEL_BG, self.colour))
+
+def badge_colours(view) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    """這一幀標籤的（底色, 字色）。"""
+    return BADGE_COLOURS[view.state] if view.judging else SINGLE_FRAME_BADGE
 
 
 def _metric_layout(view, width: int, painter):
@@ -517,11 +527,12 @@ def _metric_layout(view, width: int, painter):
         word_y = y + BADGE_ABOVE
         y = word_y + STATE_SIZE + BADGE_BELOW + ROW_GAP
     word = painter.width(state[0], state[1], STATE_SIZE, True)
+    fill, ink = badge_colours(view)
     items.append(TextItem(x=SIDE + (badge_width - word) // 2, y=word_y,
-                          text=state[0], ascii_text=state[1], colour=state[2],
+                          text=state[0], ascii_text=state[1], colour=ink,
                           size=STATE_SIZE, bold=True))
     badge = Badge(SIDE, word_y - BADGE_ABOVE, SIDE + badge_width,
-                  word_y + STATE_SIZE + BADGE_BELOW, state[2])
+                  word_y + STATE_SIZE + BADGE_BELOW, fill, ink)
 
     for line in lines:
         for index, cell in enumerate(line):
@@ -622,11 +633,9 @@ def _rounded(band, x0: int, y0: int, x1: int, y1: int, radius: int, colour) -> N
 
 
 def draw_badge(band, badge: Badge, width: int) -> None:
-    """淡底標籤、左邊的色條，以及面板最上緣的狀態色線。"""
-    cv2.rectangle(band, (0, 0), (width - 1, TOP_STRIP - 1), badge.colour, -1)
-    _rounded(band, badge.x0, badge.y0, badge.x1, badge.y1, BADGE_RADIUS, badge.fill())
-    cv2.rectangle(band, (badge.x0, badge.y0 + BADGE_RADIUS // 2),
-                  (badge.x0 + BADGE_BAR - 1, badge.y1 - BADGE_RADIUS // 2), badge.colour, -1)
+    """實心標籤，以及面板最上緣同色的線。"""
+    cv2.rectangle(band, (0, 0), (width - 1, TOP_STRIP - 1), badge.fill, -1)
+    _rounded(band, badge.x0, badge.y0, badge.x1, badge.y1, BADGE_RADIUS, badge.fill)
 
 
 def panel_height(view, width: int = 1280, painter: TextPainter | None = None) -> int:

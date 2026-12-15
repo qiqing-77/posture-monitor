@@ -647,17 +647,31 @@ def test_the_badge_is_the_same_size_whatever_the_state(width):
     assert len({(b.x0, b.y0, b.x1, b.y1) for b in badges}) == 1
 
 
-def test_the_badge_and_the_top_strip_take_the_state_colour():
-    for posture in Posture:
-        band = overlay.render_panel(view(state=posture), 1280, ASCII)
-        badge = overlay.panel_badge(view(state=posture), 1280, ASCII)
-        colour = overlay.STATE_COLOURS[posture]
-        assert tuple(int(c) for c in band[0, 640]) == colour
-        # 左邊色條是實的狀態色，標籤裡面是淡的。
-        bar = band[(badge.y0 + badge.y1) // 2, badge.x0 + 1]
-        assert tuple(int(c) for c in bar) == colour
+def test_the_badge_and_the_top_strip_share_one_colour_per_state():
+    """標籤與上緣線同色，四種狀態（含單幀量測）各不相同。"""
+    seen = set()
+    for v in [view(state=p) for p in Posture] + [view(judging=False)]:
+        band = overlay.render_panel(v, 1280, ASCII)
+        badge = overlay.panel_badge(v, 1280, ASCII)
+        assert tuple(int(c) for c in band[0, 640]) == badge.fill
         inside = band[badge.y0 + 2, (badge.x0 + badge.x1) // 2]
-        assert tuple(int(c) for c in inside) == badge.fill() != colour
+        assert tuple(int(c) for c in inside) == badge.fill
+        seen.add(badge.fill)
+    assert len(seen) == len(Posture) + 1
+
+
+def test_unknown_is_not_the_loudest_badge():
+    """2026-12-15 試過直接用 STATE_COLOURS 當底色，「未知」是一塊亮白，比超標還搶眼。"""
+    unknown = overlay.BADGE_COLOURS[Posture.UNKNOWN][0]
+    assert len(set(unknown)) == 1                          # 沒有色相的灰
+    assert max(unknown) < min(overlay.STATE_COLOURS[Posture.UNKNOWN]) // 2
+    assert max(overlay.SINGLE_FRAME_BADGE[0]) < max(unknown)
+
+
+def test_the_state_word_is_drawn_in_the_badge_text_colour():
+    items, _ = overlay.panel_layout(view(state=Posture.OVER), 1280, ASCII)
+    word = next(i for i in items if i.size == overlay.STATE_SIZE)
+    assert word.colour == overlay.BADGE_COLOURS[Posture.OVER][1]
 
 
 def test_the_guided_preview_has_no_badge_or_strip():

@@ -510,3 +510,59 @@ def test_theta_ka_is_absent_when_nothing_will_ever_measure_it():
     """基準沒有這一項（或舊基準），整段都不會有值，不畫，面板與補回之前一樣。"""
     assert not any(t.startswith("θ_{KA}") for t in _texts(view()))
 
+
+
+# ---- 表格版面（2026-12-15）---------------------------------------------
+
+def _value_positions(v, width=1280, painter=ASCII):
+    items, _ = overlay.panel_layout(v, width, painter)
+    return [(item.x, item.y) for item in items if item.size == overlay.VALUE_SIZE]
+
+
+def test_the_columns_do_not_move_when_the_numbers_change_length():
+    """欄寬照每格最寬的樣子量。照這一幀的數字量的話，2.3 變 19.6、或量不到
+    變成 — 時，後面的欄整排左右跳。"""
+    short = view(theta_ca_mean_deg=2.3, theta_ca_error_deg=0.4, distance_mm=74.0)
+    long_ = view(theta_ca_mean_deg=-19.6, theta_ca_error_deg=0.8, distance_mm=1742.0)
+    missing = view()
+    assert (_value_positions(short) == _value_positions(long_)
+            == _value_positions(missing))
+
+
+def test_the_two_metric_rows_share_their_columns():
+    items, _ = overlay.panel_layout(view(theta_ca_offset_deg=1.0, remaining_s=30.0),
+                                    1280, ASCII)
+    values = [item for item in items if item.size == overlay.VALUE_SIZE]
+    rows = sorted({item.y for item in values})
+    xs = [[item.x for item in values if item.y == y] for y in rows]
+    shorter = min(len(r) for r in xs)
+    assert xs[0][:shorter] == xs[1][:shorter]
+
+
+@pytest.mark.parametrize("width", [640, 800, 1280])
+def test_nothing_is_cut_off_at_the_right_edge(width):
+    """2026-12-15 前 640px 時第三列的「37s left」只剩半截。"""
+    v = view(theta_ca_mean_deg=19.6, theta_ca_error_deg=0.8, theta_ka_offset_deg=0.0,
+             theta_ca_offset_deg=14.6, remaining_s=37.0, turned_deg=40.0,
+             keys=(("[Q] 離開", "[Q] Quit"), ("[C] 重新歸零", "[C] Zero")))
+    for painter in (ASCII, TextPainter(lang="zh"), TextPainter(lang="en")):
+        items, height = overlay.panel_layout(v, width, painter)
+        for item in items:
+            right = item.x + painter.width(item.text, item.ascii_text, item.size, item.bold)
+            assert right <= width, (width, item.ascii_text)
+            assert item.y + item.size <= height
+
+
+def test_the_preview_has_no_blank_line_when_the_languages_wrap_differently():
+    """中文一行、英文兩行時，中文那邊先前會多畫一列空白。"""
+    v = view(show_metrics=False, instruction=(
+        "請坐正，雙手放在桌上，看著前方",
+        "Sit up straight, hands on the desk, look ahead"))
+    zh = TextPainter(lang="zh")
+    if not zh.chinese:
+        pytest.skip("這台機器沒有中日韓字型")
+    items, _ = overlay.panel_layout(v, 640, zh)
+    ys = sorted(item.y for item in items)
+    gaps = {b - a for a, b in zip(ys, ys[1:])}
+    assert max(gaps) <= overlay.STATE_SIZE + overlay.ROW_GAP
+    assert all(zh.picked(item.text, item.ascii_text).strip() for item in items)

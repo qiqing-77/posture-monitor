@@ -14,6 +14,9 @@
 """
 from __future__ import annotations
 
+import re
+from dataclasses import dataclass
+
 import cv2
 import numpy as np
 
@@ -63,12 +66,24 @@ STATE_WORDS = {
 # theta_CA、theta_sym，不要直接塞 θ，否則退回模式會變成一排問號。
 # 底線而不是固定值。列數會變（警告列只在有警告時出現），寫死的話超出的那一列
 # 會被裁掉半個字，而被裁掉的正好是只在出事時才出現的那一列。
-PANEL_HEIGHT = 118
-PANEL_PAD = 8
-ROW_GAP = 6
+PANEL_PAD = 10
+ROW_GAP = 8
 STATE_SIZE = 34
 TEXT_SIZE = 20
 MIN_WIDTH = 640
+# 數值那兩列畫成表格：每格上面一行小字標題、下面一行數值，欄位上下對齊。
+# 欄寬照每格「最寬會長成什麼樣」（`Cell.reserve`）量，不照這一幀的數字量，
+# 所以 2.3 變成 19.6、或量不到變成 — 的時候，後面的欄一格都不動。
+LABEL_SIZE = 16
+LABEL_GAP = 3
+VALUE_SIZE = 22
+CELL_GAP = 18
+SIDE = 14
+LABEL_COLOUR = (150, 150, 150)
+VALUE_COLOUR = (235, 235, 235)
+GRID_ROW = LABEL_SIZE + LABEL_GAP + VALUE_SIZE
+# 最常見的情況（角度一列、情境一列、沒有動作提示）剛好是這麼高。
+PANEL_HEIGHT = PANEL_PAD * 2 + GRID_ROW * 2 + ROW_GAP
 # 轉身超過這麼多度就標出來。基準與量測之間受試者轉了身，扣基準就不再有意義，
 # 而 2026-09-29 那次是事後才發現的。
 TURNED_LIMIT_DEG = TURN_LIMIT_DEG
@@ -214,47 +229,30 @@ def _preview_lines(text: str, width: int) -> list[str]:
     return lines
 
 
-def panel_rows(view) -> list[list[tuple]]:
-    """面板每一列的內容：(中文, 英文, 顏色, 字級, 粗體)。
+@dataclass(frozen=True)
+class Cell:
+    """面板表格的一格：標題、數值，以及這一格最寬會長成什麼樣。
 
-    **版面固定。** 欄位永遠都在，量不到印破折號而不是整欄消失；字級全場統一，
-    只有最上面的狀態詞比較大，而它一定在。超標靠顏色講，不靠放大。
-
-    先前警告超標時放大到狀態詞的級數、而且只在超標時才出現，結果是同一個視窗
-    在受試者眼前忽大忽小、欄位忽有忽無，每次變化後面的東西全部跟著位移。前作
-    的面板從頭到尾就是固定幾行，變的只有數值與顏色，那才看得住。
-
-    只有「整段跑完都不會變」的欄位可以不存在：沒給秒數就沒有剩餘秒數、不判定
-    就沒有視窗進度。逐幀會變的一律留著位子。
-
-    排版與繪製分開，因為排版的斷言只能確認字串裡有某段文字，那擋不住排錯欄。
+    `reserve` 只用來量欄寬，不會畫出來。拿這一幀的數值量的話，數字位數一變、
+    或量不到變成破折號，後面的欄就整排左右跳。
     """
-    if not view.show_metrics:
-        instruction = view.instruction or ("量測預覽", "Measurement preview")
-        zh_lines = _preview_lines(instruction[0], 26)
-        en_lines = _preview_lines(instruction[1], 42)
-        count = max(len(zh_lines), len(en_lines))
-        rows = [[("量測預覽", "Measurement preview", (90, 205, 90), STATE_SIZE, True)]]
-        for index in range(count):
-            rows.append([(zh_lines[index] if index < len(zh_lines) else " ",
-                          en_lines[index] if index < len(en_lines) else " ",
-                          DIM, TEXT_SIZE, False)])
-        if view.remaining_s is not None:
-            left = max(0.0, view.remaining_s)
-            rows.append([("剩 %.0fs" % left, "%.0fs left" % left,
-                         DIM, TEXT_SIZE, False)])
-        if view.keys:
-            rows.append([("　".join(k for k, _ in view.keys),
-                          "  ".join(e for _, e in view.keys), DIM, TEXT_SIZE, False)])
-        return rows
 
-    # once 只量一幀、沒有基準也沒有視窗，判定在那裡結構上不可能成立，印一個
-    # 大大的「未知」會讓人以為是姿勢看不出來，實際上是這個模式根本不判。
-    word_zh, word_en = (STATE_WORDS[view.state] if view.judging
-                        else ("單幀量測", "Single frame"))
-    word_colour = STATE_COLOURS[view.state] if view.judging else DIM
-    first = [(word_zh, word_en, word_colour, STATE_SIZE, True)]
+    label: tuple[str, str]
+    value: str
+    reserve: str
+    alarm: bool = False
 
+    def text(self, lang: int) -> str:
+        return f"{self.label[lang]} {self.value}"
+
+
+def _widest(text: str) -> str:
+    """把數字換成 0，量欄寬用。0 不是每套字型最寬的數字，但數字多半等寬。"""
+    return re.sub(r"\d", "0", text)
+
+
+def metric_cells(view) -> tuple[list[Cell], list[Cell]]:
+    """數值表格的兩組：角度一組、量測情境一組。每組自己從新的一行開始。"""
     # 沒有平均值就退回單幀值。once 只量一幀，視窗結構上永遠是空的，而角度本身
     # 量到了，印破折號等於把手上的數字丟掉。
     ca_value = view.theta_ca_mean_deg
@@ -266,13 +264,11 @@ def panel_rows(view) -> list[list[tuple]]:
     # θ_CA 那一格的單位只在最後面出現一次：`+19.6 ± 0.8°`。
     ca = _fmt(ca_value, 1, signed=True)
     ca_err = _fmt(view.theta_ca_error_deg, 1, "°")
-    sym = _fmt(sym_value, 1, "°", signed=True)
 
-    # 誤差與角度同一欄：分成兩欄的話視窗還沒填滿時那一欄不存在，後面全部位移。
-    second = [
-        (f"θ_{{CA}} {ca} ± {ca_err}", f"θ_{{CA}} {ca} ± {ca_err}",
-         DIM, TEXT_SIZE, False),
-        (f"θ_{{SYM}} {sym}", f"θ_{{SYM}} {sym}", DIM, TEXT_SIZE, False),
+    # 誤差與角度同一格：分成兩格的話視窗還沒填滿時那一格不存在，後面全部位移。
+    angles = [
+        Cell(("θ_{CA}", "θ_{CA}"), f"{ca} ± {ca_err}", "+00.0 ± 0.0°"),
+        Cell(("θ_{SYM}", "θ_{SYM}"), _fmt(sym_value, 1, "°", signed=True), "+00.0°"),
     ]
 
     # θ_KA 只有「這一段會有值」的時候才有這一格：基準有 θ_KA、或沒有基準而這一幀
@@ -283,41 +279,53 @@ def panel_rows(view) -> list[list[tuple]]:
         ka_value = view.theta_ka_instant_deg
     if (view.theta_ka_offset_deg is not None or view.theta_ka_mean_deg is not None
             or view.theta_ka_instant_deg is not None):
-        ka = _fmt(ka_value, 1, "°", signed=True)
-        second.append((f"θ_{{KA}} {ka}", f"θ_{{KA}} {ka}", DIM, TEXT_SIZE, False))
+        angles.append(Cell(("θ_{KA}", "θ_{KA}"),
+                           _fmt(ka_value, 1, "°", signed=True), "+00.0°"))
 
     over_drop = (view.drop_mm is not None and view.drop_threshold_mm is not None
                  and view.drop_mm > view.drop_threshold_mm)
     drop = _fmt(None if view.drop_mm is None else max(0.0, view.drop_mm), 0, "mm")
-    second.append((f"肩部垂直位移 {drop}", f"Shoulder drop {drop}",
-                   MISPAIRED if over_drop else DIM, TEXT_SIZE, over_drop))
+    angles.append(Cell(("肩部垂直位移", "Shoulder drop"), drop, "000mm", over_drop))
 
-    distance = _fmt(view.distance_mm, 0, "mm")
-    turned = _fmt(view.turned_deg, 0, "°", signed=True)
     over_turned = (view.turned_deg is not None
                    and abs(view.turned_deg) > TURNED_LIMIT_DEG)
-    third = [
-        (f"距離 {distance}", f"Distance {distance}", DIM, TEXT_SIZE, False),
-        (f"轉身 {turned}", f"Rotation {turned}",
-         MISPAIRED if over_turned else DIM, TEXT_SIZE, over_turned),
+    context = [
+        Cell(("距離", "Distance"), _fmt(view.distance_mm, 0, "mm"), "0000mm"),
+        Cell(("轉身", "Rotation"), _fmt(view.turned_deg, 0, "°", signed=True),
+             "+00°", over_turned),
     ]
     # 畫面上的角度是扣掉基準之後的值，所以零點本身不印的話，歸零有沒有生效、
     # 扣掉的是多少，站在旁邊的人完全看不出來。前作把 Raw 與 Off 一直印著。
-    # 有沒有基準整段不會變，所以這一欄可以不存在。
+    # 有沒有基準整段不會變，所以這一格可以不存在。
     if view.theta_ca_offset_deg is not None:
-        zero = _fmt(view.theta_ca_offset_deg, 1, "°", signed=True)
-        third.append((f"零點 {zero}", f"Baseline {zero}", DIM, TEXT_SIZE, False))
+        context.append(Cell(("零點", "Baseline"),
+                            _fmt(view.theta_ca_offset_deg, 1, "°", signed=True),
+                            "+00.0°"))
     # 視窗的進度只有在平均得起來的時候才有意義。once 的「0/1 幀」看起來像一幀
     # 都沒量到，實際上那一幀好好的，只是沒有視窗可以填。
     if view.judging:
-        third.append((f"{view.window_count}/{view.window_size} 幀",
-                      f"{view.window_count}/{view.window_size}", DIM, TEXT_SIZE, False))
+        size = _widest(str(view.window_size))
+        context.append(Cell(("視窗", "Window"),
+                            f"{view.window_count}/{view.window_size}",
+                            f"{size}/{size}"))
     if view.remaining_s is not None:
-        left = max(0.0, view.remaining_s)
-        third.append((f"剩 {left:.0f}s", f"{left:.0f}s left", DIM, TEXT_SIZE, False))
+        context.append(Cell(("剩餘", "Left"), f"{max(0.0, view.remaining_s):.0f}s",
+                            "000s"))
+    return angles, context
 
-    # 要人當場做一件事的話擺在最後一欄，後面沒有東西，所以它出現與消失都不會
-    # 把別的欄位推走。
+
+def _state_cell(view) -> tuple:
+    # once 只量一幀、沒有基準也沒有視窗，判定在那裡結構上不可能成立，印一個
+    # 大大的「未知」會讓人以為是姿勢看不出來，實際上是這個模式根本不判。
+    word_zh, word_en = (STATE_WORDS[view.state] if view.judging
+                        else ("單幀量測", "Single frame"))
+    word_colour = STATE_COLOURS[view.state] if view.judging else DIM
+    return (word_zh, word_en, word_colour, STATE_SIZE, True)
+
+
+def _action_row(view) -> list[tuple]:
+    """要人當場做一件事的話擺在最後一列，後面沒有東西，所以它出現與消失都不會
+    把別的欄位推走。"""
     fourth: list[tuple] = []
     if view.mode:
         zh, en = MODE_WORDS.get(view.mode, (view.mode, view.mode))
@@ -330,37 +338,162 @@ def panel_rows(view) -> list[list[tuple]]:
         fourth.append(("　".join(k for k, _ in view.keys),
                        "  ".join(e for _, e in view.keys),
                        DIM, TEXT_SIZE, False))
-    if over_turned:
+    if (view.turned_deg is not None and abs(view.turned_deg) > TURNED_LIMIT_DEG):
         fourth.append(("請轉回正面", "FACE FRONT", MISPAIRED, TEXT_SIZE, True))
+    return fourth
 
-    rows = [first, second, third]
-    if fourth:
-        rows.append(fourth)
+
+def _preview_rows(view) -> list[list[tuple]]:
+    instruction = view.instruction or ("量測預覽", "Measurement preview")
+    zh_lines = _preview_lines(instruction[0], 26)
+    en_lines = _preview_lines(instruction[1], 42)
+    count = max(len(zh_lines), len(en_lines))
+    rows = [[("量測預覽", "Measurement preview", (90, 205, 90), STATE_SIZE, True)]]
+    # 中英文折出來的行數不一樣時，短的那一邊補空字串。畫的時候整列是空的就跳過，
+    # 不然中文會在指示下面多一列空白（2026-12-15 畫出來看到的）。
+    for index in range(count):
+        rows.append([(zh_lines[index] if index < len(zh_lines) else "",
+                      en_lines[index] if index < len(en_lines) else "",
+                      DIM, TEXT_SIZE, False)])
+    if view.remaining_s is not None:
+        left = max(0.0, view.remaining_s)
+        rows.append([("剩 %.0fs" % left, "%.0fs left" % left,
+                     DIM, TEXT_SIZE, False)])
+    if view.keys:
+        rows.append([("　".join(k for k, _ in view.keys),
+                      "  ".join(e for _, e in view.keys), DIM, TEXT_SIZE, False)])
     return rows
 
-def panel_height(view) -> int:
-    """這一幀的面板要多高。列數會變，所以不能是常數。"""
-    rows = panel_rows(view)
-    needed = PANEL_PAD * 2 - ROW_GAP + sum(
-        max(size for _, _, _, size, _ in row) + ROW_GAP for row in rows)
-    return max(PANEL_HEIGHT, needed)
+
+def panel_rows(view) -> list[list[tuple]]:
+    """面板每一列的內容：(中文, 英文, 顏色, 字級, 粗體)。
+
+    這是面板「寫了什麼」的清單，測試用它斷言內容；實際怎麼擺由 `panel_layout`
+    決定，數值那兩列在那裡會畫成標題在上、數值在下的表格。
+
+    **版面固定。** 欄位永遠都在，量不到印破折號而不是整欄消失；字級全場統一，
+    只有最上面的狀態詞比較大，而它一定在。超標靠顏色講，不靠放大。
+
+    先前警告超標時放大到狀態詞的級數、而且只在超標時才出現，結果是同一個視窗
+    在受試者眼前忽大忽小、欄位忽有忽無，每次變化後面的東西全部跟著位移。前作
+    的面板從頭到尾就是固定幾行，變的只有數值與顏色，那才看得住。
+
+    只有「整段跑完都不會變」的欄位可以不存在：沒給秒數就沒有剩餘秒數、不判定
+    就沒有視窗進度。逐幀會變的一律留著位子。
+    """
+    if not view.show_metrics:
+        return _preview_rows(view)
+
+    def row(cells):
+        return [(c.text(0), c.text(1), MISPAIRED if c.alarm else DIM,
+                 TEXT_SIZE, c.alarm) for c in cells]
+
+    angles, context = metric_cells(view)
+    rows = [[_state_cell(view)], row(angles), row(context)]
+    action = _action_row(view)
+    if action:
+        rows.append(action)
+    return rows
+
+
+def _flow(items, row, y, width, painter) -> int:
+    """一列字由左往右排，超出寬度就換行。回傳排完之後的 y。
+
+    換不換行只看視窗寬度與字串，同一段量測裡不會逐幀變。
+    """
+    x = SIDE
+    height = 0
+    for text, ascii_text, colour, size, bold in row:
+        if not painter.picked(text, ascii_text).strip():
+            continue
+        w = painter.width(text, ascii_text, size, bold)
+        if x > SIDE and x + w > width - SIDE:
+            y += height + ROW_GAP
+            x, height = SIDE, 0
+        items.append(TextItem(x=x, y=y, text=text, ascii_text=ascii_text,
+                              colour=colour, size=size, bold=bold))
+        x += w + 22
+        height = max(height, size)
+    return y + height + ROW_GAP if height else y
+
+
+def panel_layout(view, width: int, painter: TextPainter) -> tuple[list[TextItem], int]:
+    """面板上每段字的位置，以及面板要多高。
+
+    數值畫成表格：欄寬一律相同，取所有格子裡最寬的那一格（標題或 `reserve`），
+    兩組各自換行，所以上下兩列的欄位對齊。寬的視窗狀態詞放在表格左邊；放不下
+    就移到表格上面，欄數也跟著減少，而不是把最後一欄裁掉（2026-12-15 前 640px
+    時「37s left」只剩半截）。
+    """
+    items: list[TextItem] = []
+    if not view.show_metrics:
+        y = PANEL_PAD
+        for row in _preview_rows(view):
+            y = _flow(items, row, y, width, painter)
+        return items, max(PANEL_HEIGHT, y - ROW_GAP + PANEL_PAD)
+
+    angles, context = metric_cells(view)
+    groups = [g for g in (angles, context) if g]
+    column = max(
+        max(painter.width(*c.label, LABEL_SIZE, False),
+            painter.width(c.reserve, c.reserve, VALUE_SIZE, True))
+        for g in groups for c in g) + CELL_GAP
+    widest_group = max(len(g) for g in groups)
+
+    state = _state_cell(view)
+    # 狀態詞那一塊的寬度照「所有可能的狀態詞」量，判定一變表格不會跟著左右移。
+    words = list(STATE_WORDS.values()) + [("單幀量測", "Single frame")]
+    state_width = max(painter.width(zh, en, STATE_SIZE, True) for zh, en in words) + 28
+
+    usable = width - 2 * SIDE
+    beside = state_width + widest_group * column <= usable
+    grid_x = SIDE + state_width if beside else SIDE
+    grid_width = width - SIDE - grid_x
+    per_line = max(1, min(widest_group, grid_width // column))
+    # 欄數確定之後把多出來的寬度平均分給每一欄，表格才會鋪滿而不是擠在左邊。
+    column = max(column, grid_width // per_line)
+
+    lines = [g[i:i + per_line] for g in groups for i in range(0, len(g), per_line)]
+    grid_height = len(lines) * (GRID_ROW + ROW_GAP) - ROW_GAP
+
+    y = PANEL_PAD
+    if beside:
+        items.append(TextItem(x=SIDE, y=y + (grid_height - STATE_SIZE) // 2,
+                              text=state[0], ascii_text=state[1], colour=state[2],
+                              size=STATE_SIZE, bold=True))
+    else:
+        items.append(TextItem(x=SIDE, y=y, text=state[0], ascii_text=state[1],
+                              colour=state[2], size=STATE_SIZE, bold=True))
+        y += STATE_SIZE + ROW_GAP
+
+    for line in lines:
+        for index, cell in enumerate(line):
+            x = grid_x + index * column
+            items.append(TextItem(x=x, y=y, text=cell.label[0], ascii_text=cell.label[1],
+                                  colour=LABEL_COLOUR, size=LABEL_SIZE))
+            items.append(TextItem(x=x, y=y + LABEL_SIZE + LABEL_GAP, text=cell.value,
+                                  ascii_text=cell.value,
+                                  colour=MISPAIRED if cell.alarm else VALUE_COLOUR,
+                                  size=VALUE_SIZE, bold=cell.alarm))
+        y += GRID_ROW + ROW_GAP
+
+    action = _action_row(view)
+    if action:
+        y = _flow(items, action, y, width, painter)
+    return items, max(PANEL_HEIGHT, y - ROW_GAP + PANEL_PAD)
+
+
+def panel_height(view, width: int = 1280, painter: TextPainter | None = None) -> int:
+    """這一幀的面板要多高。列數與視窗寬度都會影響，所以不能是常數。"""
+    painter = TextPainter() if painter is None else painter
+    return panel_layout(view, max(MIN_WIDTH, int(width)), painter)[1]
 
 
 def render_panel(view, width: int, painter: TextPainter) -> np.ndarray:
     """面板那一條帶子。"""
-    band = np.zeros((panel_height(view), width, 3), dtype=np.uint8)
+    items, height = panel_layout(view, width, painter)
+    band = np.zeros((height, width, 3), dtype=np.uint8)
     band[:, :] = (28, 28, 28)
-    items: list[TextItem] = []
-    y = PANEL_PAD
-    for row in panel_rows(view):
-        x = 14
-        height = max(size for _, _, _, size, _ in row)
-        for text, ascii_text, colour, size, bold in row:
-            items.append(TextItem(x=x, y=y + (height - size) // 2, text=text,
-                                  ascii_text=ascii_text, colour=colour,
-                                  size=size, bold=bold))
-            x += painter.width(text, ascii_text, size, bold) + 22
-        y += height + ROW_GAP
     painter.paint(band, items)
     return band
 

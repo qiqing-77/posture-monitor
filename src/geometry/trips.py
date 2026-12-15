@@ -36,6 +36,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from .agreement import Agreement, limits_of_agreement
 from .session_analysis import SessionSummary, parse_number
 from .study import TURN_LIMIT_DEG, UPRIGHT, is_natural, is_tilt
 from .uncertainty import standard_error
@@ -556,6 +557,37 @@ def tilt_by_angle(rows: list[TiltRow], cutoff: float | None = None,
     return {key: group_mean([float(np.mean(v)) for v in subjects.values()])
             for key, subjects in sorted(buckets.items(),
                                         key=lambda kv: (kv[0][0], kv[0][1] or 0))}
+
+
+ALL_TARGETS = None   # tilt_agreement 的 key：(側, ALL_TARGETS) 是這一側所有角度合併
+
+
+def tilt_agreement(rows: list[TiltRow], attribute: str = "error_deg",
+                   cutoff: float | None = None, reps: int | None = None
+                   ) -> dict[tuple[str, float | None, bool], Agreement]:
+    """(左右, 目標角度, 是否合併) → 誤差的一致界限。
+
+    tilt_by_angle 報的是平均誤差（偏差）與它的標準誤差，回答「平均偏多少」；這裡加上
+    單一段的散佈，回答「換一個人量一次，會偏在哪個範圍」。每一側另外給所有角度合併的
+    一列（合併時假設偏差不隨角度變，要對照分角度的列看）。同一人在同一格有幾段時
+    不當成獨立樣本，見 agreement.py。
+    """
+    buckets: dict[tuple[str, float | None, bool], tuple[list[float], list[str]]] = {}
+    for row in rows:
+        value = getattr(row, attribute)
+        if value is None or not passes([row.rate], row.status, cutoff):
+            continue
+        for key in ((row.side, row.target_deg, False), (row.side, ALL_TARGETS, True)):
+            values, subjects = buckets.setdefault(key, ([], []))
+            values.append(value)
+            subjects.append(row.summary.subject_key)
+    kwargs = {} if reps is None else {"reps": reps}
+    out = {}
+    for key in sorted(buckets, key=lambda k: (k[0], k[2], k[1] or 0)):
+        result = limits_of_agreement(*buckets[key], **kwargs)
+        if result is not None:
+            out[key] = result
+    return out
 
 
 def tilt_symmetry(rows: list[TiltRow]) -> dict[str, tuple[float | None, float | None]]:

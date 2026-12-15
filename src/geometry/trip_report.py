@@ -14,7 +14,7 @@ from .trips import (AXIS_LIMITS, FORWARD_QUANTITIES, NATURAL_QUANTITIES,
                     SENSITIVITY_LIMITS, TILT_DRIFT_WARN_DEG, UNPAIRED, VOID,
                     PairedRow, is_natural,
                     paired_differences, ratio_by_group, ratio_rows, sensitivity,
-                    tilt_by_angle, tilt_rows, tilt_symmetry)
+                    tilt_agreement, tilt_by_angle, tilt_rows, tilt_symmetry)
 
 
 def _table(header, rows) -> list[str]:
@@ -216,6 +216,7 @@ def tilt_text(rows) -> str:
                             cell_text(by_2d.get((side, target))),
                             _amp_cell(by_amp.get((side, target)))]
                            for (side, target) in by_angle])
+    out += _agreement_lines(rows)
     symmetry = tilt_symmetry(rows)
     if symmetry:
         out += ["", "左右是否對稱（|θ_sym| − 實測值，兩邊接近才算對稱）", ""]
@@ -224,6 +225,46 @@ def tilt_text(rows) -> str:
                         _fmt(None if left is None or right is None else left - right)]
                        for subject, (left, right) in symmetry.items()])
     return "\n".join(out)
+
+
+def _agreement_table(rows, attribute: str) -> list[str]:
+    agreement = tilt_agreement(rows, attribute)
+    if not agreement:
+        return []
+
+    def interval(pair):
+        return "—" if not pair else f"{_fmt(pair[0], 1)} ～ {_fmt(pair[1], 1)}"
+
+    body = []
+    for (side, target, pooled), a in agreement.items():
+        limits = a.limits
+        body.append([side, "全部" if pooled else _fmt(target, 0, "°", signed=False),
+                     str(a.n), str(a.subjects), _fmt(a.bias, 1),
+                     _fmt(a.sd, 1, signed=False),
+                     "—" if limits is None else f"{_fmt(limits[0], 1)} ～ {_fmt(limits[1], 1)}",
+                     interval(a.lower_interval), interval(a.upper_interval)])
+    return _table([("側", 4), ("目標", 6), ("段", 4), ("人", 4), ("平均差", 9), ("SD", 7),
+                   ("95% 一致界限", 20), ("下界的區間", 20), ("上界的區間", 20)], body)
+
+
+def _agreement_lines(rows) -> list[str]:
+    """一致界限（Bland–Altman）：誤差的平均之外，個別一段會偏在哪個範圍。"""
+    table = _agreement_table(rows, "error_deg")
+    if not table:
+        return []
+    out = ["", "一致界限：θ_sym − 帶號量角器（平均差 ± 1.96 SD；SD 是單一段的散佈，分母不是人數）", ""]
+    out += table
+    if any(r.sym_2d_deg is not None for r in rows):
+        for attribute, name in (("error_3d_same_ref_deg", "3D"), ("error_2d_deg", "前作 2D")):
+            sub = _agreement_table(rows, attribute)
+            if sub:
+                out += ["", f"一致界限：{name}（都減同趟端正坐，只用兩者同一幀都有值的段）", ""] + sub
+    out += ["",
+            "  「依目標角度」那張表的「±」是平均誤差的標準誤差，回答平均偏多少；這裡的界限回答換一個人量一段，",
+            "  誤差大概落在哪裡，通常寬得多。同一人在同一格有幾段時，SD 拆成受試者間與受試者內再合計，",
+            "  不把同一人的幾段當成獨立樣本。「全部」那一列假設偏差不隨角度變，要對照分角度的列看。",
+            "  界限兩端的區間以受試者為單位重抽，不到 5 人不給。"]
+    return out
 
 
 def _amp_cell(group) -> str:

@@ -1,4 +1,4 @@
-"""Kinovea 人工標註：匯出標註包、匯入標註、對 3D θ_sym 算相關。
+"""Kinovea 人工標註：匯出標註包、匯入標註、對 3D θ_sym 算相關與一致界限。
 
 說明書表4 與 3.6 寫「與 Kinovea 相關係數」。做法：從側傾段挑幾張快照給標註者，
 標註者在 Kinovea 裡量兩肩連線與水平線的夾角，填進一張表；這裡把填好的角度對回
@@ -21,6 +21,8 @@
 Kinovea 量的是斜角影像上的 2D 角度，會受透視影響（相機不是正對受試者），所以
 「3D 減 Kinovea」不是 3D 的誤差，3D 的真值仍然是量角器。這裡的相關係數說的是：
 3D θ_sym 與人工在影像上量到的肩線傾斜，隨姿勢變動的方向與幅度一不一致。
+相關係數高不代表兩邊的數字接近（差一個固定值時相關仍然是 1），所以另外報
+「3D − Kinovea」的平均差與一致界限（`agreement.py`，同一人的幾張圖不當成獨立樣本）。
 
 這個模組不碰相機、終端機與 argparse。
 """
@@ -34,6 +36,7 @@ from pathlib import Path
 
 import numpy as np
 
+from .agreement import Agreement, limits_of_agreement
 from .rating_import import find_rating_files, read_key
 from .rating_pack import PackResult, find_items, write_pack
 from .rating_stats import Interval, bootstrap
@@ -275,6 +278,7 @@ class KinoveaReport:
     interval: Interval | None = None
     bias: float | None = None
     sd: float | None = None
+    agreement: Agreement | None = None
     cells: list[CellStat] = field(default_factory=list)
 
     @property
@@ -309,9 +313,11 @@ def analyse(annotated: AnnotationSet, key: dict, reps: int | None = None) -> Kin
         k = np.array([i.kinovea for i in used])
         s = np.array([i.system for i in used])
         report.r = correlation(k, s)
-        diff = s - k
-        report.bias = float(diff.mean())
-        report.sd = float(diff.std(ddof=1)) if diff.size >= 2 else None
+        # 同一人有好幾張圖，標準差要分開受試者間與受試者內（見 agreement.py）。
+        kwargs = {} if reps is None else {"reps": reps}
+        report.agreement = limits_of_agreement(s - k, [i.subject for i in used], **kwargs)
+        report.bias = report.agreement.bias
+        report.sd = report.agreement.sd
         if report.r is not None and report.subjects >= MIN_SUBJECTS_FOR_INTERVAL:
             pairs = list(zip(k.tolist(), s.tolist()))
 
@@ -344,6 +350,22 @@ def _f(value, digits=1, signed=True) -> str:
     return f"{value:+.{digits}f}°" if signed else f"{value:.{digits}f}°"
 
 
+def agreement_lines(a: Agreement | None, unit: str) -> list[str]:
+    """一致界限底下的兩行：標準差怎麼拆、界限本身準不準。"""
+    if a is None or a.sd is None:
+        return []
+    out = []
+    if a.within_sd is not None and a.between_sd is not None:
+        out.append(f"  標準差拆成受試者之間 {_f(a.between_sd, signed=False)}、同一人的{unit}之間 "
+                   f"{_f(a.within_sd, signed=False)}（同一人的幾{unit}不當成獨立樣本）")
+    if a.lower_interval and a.upper_interval:
+        out.append(f"  界限本身的 95% 區間（以受試者為單位重抽）：下界 {_f(a.lower_interval[0])} ～ "
+                   f"{_f(a.lower_interval[1])}，上界 {_f(a.upper_interval[0])} ～ {_f(a.upper_interval[1])}")
+    elif a.subjects < MIN_SUBJECTS_FOR_INTERVAL:
+        out.append(f"  受試者不到 {MIN_SUBJECTS_FOR_INTERVAL} 位，不給界限的信賴區間。")
+    return out
+
+
 def report_text(report: KinoveaReport) -> str:
     used = report.used
     skipped = [i for i in report.images if i.reason]
@@ -371,9 +393,10 @@ def report_text(report: KinoveaReport) -> str:
         else:
             out.append(f"  受試者不到 {MIN_SUBJECTS_FOR_INTERVAL} 位，不給信賴區間。")
     limits = report.limits
-    out.append(f"3D − Kinovea：平均差 {_f(report.bias)}，差的標準差 {_f(report.sd, signed=False)}"
+    out.append(f"3D − Kinovea：平均差 {_f(report.bias)}，單張差值的標準差 {_f(report.sd, signed=False)}"
                + ("" if limits is None else
-                  f"，一致界限 {_f(limits[0])} ～ {_f(limits[1])}"))
+                  f"，95% 一致界限 {_f(limits[0])} ～ {_f(limits[1])}"))
+    out += agreement_lines(report.agreement, "張")
     out += ["", "依側傾方向與目標角度", ""]
     header = f"{'側傾':<16}{'量角器':>9}{'Kinovea':>10}{'3D θ_sym':>10}{'3D − K':>9}{'張':>5}{'人':>4}"
     out += [header, "-" * len(header)]

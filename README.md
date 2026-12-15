@@ -13,7 +13,7 @@ fp32 的關鍵點偵測、三角測量、個人基準、逐幀記錄、分析與
 | 個人基準／平均／記錄 | 可用 | θ_offset 校正、移動平均、逐幀 CSV |
 | 閾值判定 | 可用 | 正常／超標／未知，遲滯寬度取自當下的量測誤差 |
 | 正式量測流程 | 可用 | `preflight` 上機前檢查、`run-plan` 照計畫檔連跑一位受試者、`subjects` 看每個人做到哪 |
-| 分析與彙整 | 可用 | `analyse` 看單一 session，`cohort` 跨受試者彙整（同趟配對、側傾對量角器、順序效應），都不需要相機 |
+| 分析與彙整 | 可用 | `analyse` 看單一 session，`cohort` 跨受試者彙整（同趟配對、側傾對量角器含一致界限、順序效應），都不需要相機 |
 | 外部對照 | 可用，等資料 | 盲評包（`rating-pack`／`ratings`）、Kinovea 人工標註（`kinovea-pack`／`kinovea`）、手機正側參考（`profile-ref`） |
 | 回饋裝置 | 未開始 | LED／蜂鳴器 |
 
@@ -101,7 +101,7 @@ python posture.py cohort data/sessions --out report/
 | `analyse` | 分析一份或幾份逐幀 CSV（不開相機） |
 | `cohort` | 跨受試者彙整（不開相機） |
 | `rating-pack` / `ratings` | 匯出外部評分者盲評包／讀回評分算信度與有效警報（不開相機） |
-| `kinovea-pack` / `kinovea` | 匯出側傾原圖給 Kinovea 標註／讀回標註對 3D θ_sym 算相關（不開相機）。Kinovea 量的是 2D 影像角度，受透視影響，不是 3D 的真值 |
+| `kinovea-pack` / `kinovea` | 匯出側傾原圖給 Kinovea 標註／讀回標註對 3D θ_sym 算相關與一致界限（不開相機）。Kinovea 量的是 2D 影像角度，受透視影響，不是 3D 的真值 |
 | `profile-ref` | 手機正側 90° 影片的 θ_CA 參考值（不開雙目相機） |
 
 ## 環境
@@ -121,7 +121,7 @@ pip install -r requirements.txt
 python -m pytest tests/ -v
 ```
 
-1254 個測試（2026-12-15），全部使用合成資料，不需要相機或 GPU。控制台面板的測試需要能開 Tk 視窗，沒有圖形環境時會自動略過。另外跑 `python -m pyflakes posture.py src/*/*.py tests/*.py`。
+1266 個測試（2026-12-15），全部使用合成資料，不需要相機或 GPU。控制台面板的測試需要能開 Tk 視窗，沒有圖形環境時會自動略過。另外跑 `python -m pyflakes posture.py src/*/*.py tests/*.py`。
 
 標定準確度的驗證方式如下：給定一組已知的相機內參與基線長度，用單應變換把正面棋盤格圖合成為該相機在特定姿態下拍到的畫面，輸入標定演算法，再檢查還原出來的參數與真值相差多少。這在數學上嚴格等價：標定板是平面，`Z=0` 讓投影方程式退化成單應變換。三角測量的測試改用 `cv2.projectPoints` 直接投影已知3D點（單應變換的前提是共平面，而三角測量要驗證非共平面的點），合成資料下還原誤差 0.000mm。
 
@@ -716,7 +716,8 @@ src/geometry/
   trip_report.py         把 trips 的結果排成文字與 CSV（analyse 與 cohort 共用）
   order_effect.py        順序效應：A、B 兩組同一個姿勢的差
   rating_*.py            外部評分者盲評：設定、匯出、匯入、統計（kappa／ICC）、有效警報、報告
-  kinovea.py             Kinovea 人工標註：匯出、匯入、對 3D θ_sym 算相關
+  kinovea.py             Kinovea 人工標註：匯出、匯入、對 3D θ_sym 算相關與一致界限
+  agreement.py           一致界限（Bland–Altman），同一人多筆時把受試者間與受試者內的散佈分開算
   profile_reference.py   手機正側 90° 畫面算 θ_CA 的獨立參考值
   live_report.py         量測當下與段落結束印給人看的文字
   scale_check.py         拿標定板驗證「算出來的 mm 是真的 mm」

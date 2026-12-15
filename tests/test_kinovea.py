@@ -220,6 +220,22 @@ def test_the_correlation_is_not_one_when_the_annotations_are_noisy(tmp_path):
     assert 0.0 < report.r < 1.0 and report.sd > 1.0
 
 
+def test_limits_split_the_spread_between_and_within_subjects(tmp_path):
+    """同一人有 12 張圖，標準差要拆成受試者間與受試者內，不把 24 張當成 24 個人。"""
+    root = _subjects(tmp_path / "data")
+    out, _, key_path = _export(tmp_path, root)
+    key = load_key(key_path)
+    noise = iter([4.0, -3.0, 2.0, -5.0, 6.0, -2.0] * 4)
+    _fill(out, key_path, lambda system, k: system + next(noise))
+    report = analyse(read_annotations([out], key), key)
+    a = report.agreement
+    assert a.n == 24 and a.subjects == 2
+    assert report.sd == pytest.approx(a.sd)
+    assert a.within_sd is not None and a.between_sd is not None
+    text = report_text(report)
+    assert "受試者之間" in text and "不到 5 位，不給界限的信賴區間" in text
+
+
 def test_cells_follow_side_and_target_with_the_signed_protractor(tmp_path):
     root = _subjects(tmp_path / "data")
     out, _, key_path = _export(tmp_path, root)

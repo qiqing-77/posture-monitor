@@ -14,7 +14,7 @@ from geometry.trip_report import trip_csvs, trip_sections
 from geometry.trips import (NO_DATA, NOTED, UNPAIRED, VOID, axis_rejection_rate,
                             paired_differences, passes, ratio_by_group, ratio_rows,
                             read_groups, sensitivity, tilt_by_angle, tilt_rows,
-                            tilt_symmetry)
+                            tilt_agreement, tilt_symmetry)
 
 _SIN45 = math.sin(math.radians(45.0))
 _FIELDS = ["frame", "elapsed_s", "usable", "reject_reason", "theta_ca_deg",
@@ -568,3 +568,31 @@ def test_the_tilt_report_and_csv_carry_the_2d_columns(tmp_path):
     assert float(row["error_2d_deg"]) == pytest.approx(5.0, abs=0.01)
     assert float(row["amplification_2d"]) > 1.0
     assert float(row["predicted_amplification_2d"]) == pytest.approx(1.4142, rel=1e-3)
+
+
+def test_tilt_agreement_gives_limits_per_angle_and_pooled_per_side(tmp_path):
+    """一致界限：平均差之外，報單一段誤差的散佈。每側另有所有角度合併的一列。"""
+    for i, (sym20, sym10) in enumerate([(19.0, 9.0), (21.0, 12.0), (18.0, 10.0),
+                                        (22.0, 11.0), (20.0, 8.0), (17.0, 10.0)]):
+        folder = tmp_path / f"s0{i}"
+        _tilt(folder, "tilt-left-1.csv", "tilt-left", sym20, 20, 20, subject=f"s0{i}")
+        _tilt(folder, "tilt-left-2.csv", "tilt-left", sym10, 10, 10, subject=f"s0{i}")
+    agreement = tilt_agreement(tilt_rows(_load(tmp_path)), reps=200)
+    at20 = agreement[("左", 20.0, False)]
+    errors = [-1.0, 1.0, -2.0, 2.0, 0.0, -3.0]
+    assert at20.n == 6 and at20.subjects == 6
+    assert at20.bias == pytest.approx(sum(errors) / 6)
+    lower, upper = at20.limits
+    assert upper - lower == pytest.approx(2 * 1.96 * at20.sd)
+    assert at20.lower_interval is not None          # 6 人，給區間
+    pooled = agreement[("左", None, True)]
+    assert pooled.n == 12 and pooled.subjects == 6
+
+
+def test_tilt_report_prints_the_limits_of_agreement(tmp_path):
+    for i, sym in enumerate([19.0, 21.0, 18.0]):
+        _tilt(tmp_path / f"s0{i}", "tilt-left-1.csv", "tilt-left", sym, 20, 20,
+              subject=f"s0{i}")
+    text = dict(trip_sections(_load(tmp_path)))["側傾：θ_sym 對量角器"]
+    assert "一致界限" in text and "95% 一致界限" in text
+    assert "不到 5 人不給" in text

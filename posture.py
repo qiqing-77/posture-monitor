@@ -1050,7 +1050,12 @@ def _study_instruction(condition: str, *, baseline: bool = False,
     if label:
         zh = f"這一段：{label}。{zh}"
     if is_tilt(condition):
-        return (zh, f"Hold the {name} posture and look straight ahead.")
+        side = condition.split("-")[1]
+        return (zh, f"Hold the {name} posture: bend at the waist, {side} shoulder down, "
+                    "do not shift your whole body.")
+    if condition == "forward":
+        return (zh, "Lean forward from the waist without sliding forward, "
+                    "and look straight ahead.")
     return (zh, f"Hold the {name} posture, look straight ahead, and do not watch the screen.")
 
 

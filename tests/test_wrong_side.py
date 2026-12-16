@@ -146,3 +146,40 @@ def test_the_protractor_reading_is_taken_from_the_csv_header(tmp_path, monkeypat
     recording = _tilt_recording(tmp_path, -0.4)
     assert check(recording, [recording], None, False) == "keep"
     assert "沒彎到" in capsys.readouterr().out
+
+
+def test_tilt_instructions_name_the_shoulder_and_forbid_shifting():
+    """2026-12-16：受試者整個人挪過去或只歪頭，肩線沒傾斜。指導語要講明哪一側肩膀往下。"""
+    from geometry.study import condition_brief
+    left, right = condition_brief("tilt-left"), condition_brief("tilt-right")
+    assert "讓左肩往下" in left and "腰往左邊彎" in left and "不要整個人移動" in left
+    assert "讓右肩往下" in right and "腰往右邊彎" in right
+    assert "頭與肩膀一起動" not in left + right
+    import posture
+    _, en = posture._study_instruction("tilt-left", label="左傾 20°", target=20.0)
+    assert "left shoulder down" in en and "tilt left 20 deg" in en
+
+
+def test_the_instructions_fit_the_three_reserved_preview_lines():
+    """指示文字超過預留的三行，引導預覽就比量測面板高，切換時視窗會跳。"""
+    import glob
+    import pytest
+    import posture
+    from geometry.study import condition_label
+    from view import overlay
+    from view.text import TextPainter
+    fonts = glob.glob("C:/Windows/Fonts/msjh.ttc") + glob.glob(
+        "/usr/share/fonts/**/NotoSansCJK*.tt[cf]", recursive=True)
+    if not fonts:
+        pytest.skip("沒有中文字型")
+    for lang in ("zh", "en"):
+        painter = TextPainter(fonts[0], lang=lang)
+        for width in (640, 1280):
+            limit = (width - 2 * overlay.SIDE - 16
+                     - painter.width("00s", "00s", overlay.COUNT_SIZE, True) - 24)
+            for condition, target in (("tilt-left", 30.0), ("tilt-right", 30.0),
+                                      ("forward", None), ("upright", None)):
+                text = posture._study_instruction(
+                    condition, label=condition_label(condition, target), target=target)
+                lines = overlay._wrap(*text, painter, overlay.PREVIEW_SIZE, limit)
+                assert len(lines) <= overlay.PREVIEW_LINES, (lang, width, condition)

@@ -30,8 +30,10 @@ import numpy as np
 from .baseline import group_rejection_reason
 from .judgement import MissCounter, Posture, PostureJudge, windows_are_stale
 from .legacy_2d import theta_ca_2d_from_row, theta_sym_2d_from_row
+from .pipeline import _PLAUSIBLE_EAR_SHOULDER_MM
 from .smoothing import RollingAngle
 from .terminal import with_error
+from .triangulation import triangulate_points
 from .uncertainty import lag1_autocorrelation, standard_error
 
 # 沒有記錄姿勢條件的檔案歸在這一組。2026-09-24 與 09-29 的記錄寫在 condition
@@ -187,6 +189,8 @@ class SessionSummary:
     legacy_pairs: list = field(default_factory=list)
     # 前作 2D 肩線傾斜角與 3D θ_sym 的逐幀配對 (方位角, 3D θ_sym 原始, 2D)。
     legacy_sym_pairs: list = field(default_factory=list)
+    # 分析時重算耳肩距的結果（`recheck_ear_shoulder`）。沒給標定檔時是 None。
+    ear_shoulder: EarShoulderRecheck | None = None
 
     @property
     def legacy_2d(self) -> Legacy2DSummary | None:
@@ -319,6 +323,94 @@ def drop_stale_lead(rows: list[dict], meta: dict[str, str]) -> list[dict]:
     return kept
 
 
+# 分析時重算耳肩距被擋下的幀，略過原因用這一句開頭，分類時自成一類。
+EAR_SHOULDER_RECHECK = "耳肩距不合理（重算）"
+
+
+@dataclass(frozen=True)
+class EarShoulderRecheck:
+    """一份 CSV 重算耳肩距的結果。"""
+
+    rejected: int = 0   # 原本 usable=1、重算後改為略過的幀
+    unchecked: int = 0  # usable=1、有 θ_CA 但缺耳、肩像素欄，重算不了（2026-11-17 以前的檔）
+
+
+def _pixel(row: dict, name: str, eye: str) -> tuple[float, float] | None:
+    x = parse_number(row.get(f"{name}_{eye}x_px"))
+    y = parse_number(row.get(f"{name}_{eye}y_px"))
+    return None if x is None or y is None else (x, y)
+
+
+def _ear_shoulder_pixels(row: dict):
+    """θ_CA 當時用的那一側的耳、肩像素座標：(左眼 [耳, 肩], 右眼 [耳, 肩])。
+
+    側別的選法與 `theta_ca_on_available_side` 一樣：右耳與右肩左右眼都有就用右側，
+    否則左側。錄製時 `--min-confidence` 預設 0，CSV 記下的點就是當時三角測量的點。
+    兩側都不齊時回傳 None。
+    """
+    for side in ("right", "left"):
+        points = [_pixel(row, f"{side}_{part}", eye)
+                  for eye in ("l", "r") for part in ("ear", "shoulder")]
+        if all(p is not None for p in points):
+            return points[:2], points[2:]
+    return None
+
+
+def recheck_ear_shoulder(rows: list[dict], calib) -> EarShoulderRecheck:
+    """對 usable=1 的列用像素座標重算耳肩距，不合理的改成略過。**原地修改 rows。**
+
+    錄製端 2026-12-16 起由 `pipeline.unusable_reason` 擋耳肩距不合理的幀（另一個人的
+    點被接成耳與肩）。在那之前錄的 CSV 只記了當時的 `usable`，所以分析時用同一個
+    門檻、同一份標定重算一次，否則那些幀照樣進平均與 cohort。
+    改成略過之後，略過率、角度統計與判定重播都照「當時就擋掉」算；CSV 裡已存的
+    `posture` 欄是當時的移動平均，不會跟著變，要比對時用 `--replay`。
+    """
+    shortest, longest = _PLAUSIBLE_EAR_SHOULDER_MM
+    targets, left, right = [], [], []
+    unchecked = 0
+    for row in rows:
+        if row.get("usable") != "1":
+            continue
+        pixels = _ear_shoulder_pixels(row)
+        if pixels is None:
+            # 沒有 θ_CA 的幀錄製端也不檢查（`theta_ca_side` 是 None）。
+            # 有 θ_CA 卻缺像素欄的是 2026-11-17 以前的檔，重算不了，要讓人知道。
+            if parse_number(row.get("theta_ca_deg")) is not None:
+                unchecked += 1
+            continue
+        targets.append(row)
+        left.extend(pixels[0])
+        right.extend(pixels[1])
+    if not targets:
+        return EarShoulderRecheck(unchecked=unchecked)
+    # 整份一次三角測量：cohort 一次讀十幾萬幀，逐列呼叫 OpenCV 太慢。
+    points = triangulate_points(calib, np.array(left, dtype=float), np.array(right, dtype=float))
+    lengths = np.linalg.norm(points[0::2] - points[1::2], axis=1)
+    rejected = 0
+    for row, length in zip(targets, lengths):
+        if not math.isfinite(length) or shortest <= length <= longest:
+            continue
+        row["usable"] = "0"
+        row["reject_reason"] = (
+            f"{EAR_SHOULDER_RECHECK}：θ_CA 用的那一側耳到肩相距 {length:.0f}mm，"
+            f"合理範圍 {shortest:.0f}~{longest:.0f}mm，不會是同一個人身上的兩點")
+        rejected += 1
+    return EarShoulderRecheck(rejected=rejected, unchecked=unchecked)
+
+
+def ear_shoulder_note(summaries: list[SessionSummary]) -> str:
+    """分析結束時印的一行：耳肩距重算擋掉幾幀、有幾幀因為缺像素欄沒檢查到。"""
+    checked = [s.ear_shoulder for s in summaries if s.ear_shoulder is not None]
+    rejected = sum(r.rejected for r in checked)
+    unchecked = sum(r.unchecked for r in checked)
+    shortest, longest = _PLAUSIBLE_EAR_SHOULDER_MM
+    text = (f"耳肩距檢查（從像素座標重算，合理範圍 {shortest:.0f}~{longest:.0f}mm）："
+            f"{len(checked)} 段裡 {rejected} 幀原本記成可用，改為略過")
+    if unchecked:
+        text += f"；{unchecked} 個有 θ_CA 的可用幀缺耳、肩像素欄，沒有檢查到"
+    return text
+
+
 def _collect(rows: list[dict], column: str) -> np.ndarray:
     """把一欄裡有值的格子收成陣列。缺欄時回傳空陣列。"""
     if not rows or column not in rows[0]:
@@ -433,11 +525,18 @@ def _used_a_baseline(summary: SessionSummary, meta: dict[str, str]) -> bool:
 
 
 def analyse_session(
-    path: Path, window: int = 30, margin: float = 1.0, force_replay: bool = False
+    path: Path, window: int = 30, margin: float = 1.0, force_replay: bool = False,
+    calibration=None,
 ) -> SessionSummary:
-    """讀一份逐幀 CSV，算出所有要看的數字。"""
+    """讀一份逐幀 CSV，算出所有要看的數字。
+
+    給了 `calibration`（`StereoCalibrationResult`）才重算耳肩距（`recheck_ear_shoulder`）；
+    沒給時照 CSV 的 usable 欄，`summary.ear_shoulder` 是 None，呼叫端要讓人看得到。
+    """
     rows, meta = read_rows(path)
     summary = SessionSummary(path=Path(path), meta=meta, frames=len(rows))
+    if calibration is not None:
+        summary.ear_shoulder = recheck_ear_shoulder(rows, calibration)
 
     for row in rows:
         if row.get("usable") == "1":

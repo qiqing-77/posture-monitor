@@ -73,6 +73,15 @@ def _add_window_args(p: argparse.ArgumentParser) -> None:
                         "平均N幀把偵測雜訊降到1/√N；30幀約5秒")
 
 
+def _add_recheck_args(p: argparse.ArgumentParser) -> None:
+    """analyse 與 cohort 共用：重算耳肩距要用的標定檔。"""
+    p.add_argument("--calibration", type=Path,
+                   default=Path("data/calibration_output/stereo.npz"),
+                   help="用來從 CSV 的耳、肩像素座標重算耳肩距的標定檔。"
+                        "2026-12-16 以前錄的 CSV 沒有擋耳肩距不合理的幀，分析時補擋；"
+                        "讀不到這個檔就不補擋，會印出來")
+
+
 def _add_offline_commands(sub) -> None:
     """不碰相機的子指令：只讀檔，在哪台機器上都跑得動（profile-ref 要載入模型）。"""
     ch = sub.add_parser("cohort", help="把一整批逐幀記錄彙整成報告要的表，不需要相機")
@@ -92,6 +101,7 @@ def _add_offline_commands(sub) -> None:
     ch.add_argument("--subject-groups", type=Path, default=None,
                     help="受試者分組表（CSV，欄位 subject,group），表4 依身高層"
                          "分組報告時用。不給就全部歸未分組")
+    _add_recheck_args(ch)
 
     # analyse 不開相機，所以那些硬體參數對它沒有意義，單獨建 parser。
     ap = sub.add_parser("analyse", help="分析 live 留下的逐幀 CSV，不需要相機")
@@ -108,6 +118,7 @@ def _add_offline_commands(sub) -> None:
     ap.add_argument("--out", type=Path, default=None,
                     help="把配對差值、側傾、表4 比值的 CSV 寫到這個資料夾。"
                          "不給就只印出來")
+    _add_recheck_args(ap)
 
     # 外部評分者盲評（說明書表3）。兩個都不開相機。
     rp = sub.add_parser("rating-pack", help="匯出給外部評分者的盲評包，不需要相機")

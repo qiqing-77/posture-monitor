@@ -69,7 +69,8 @@ from geometry.rating_config import RatingConfigError  # noqa: E402
 from geometry.rating_import import RatingImportError  # noqa: E402
 from geometry.rating_pack import RatingPackError  # noqa: E402
 from geometry.rating_workflow import analyse_ratings, export_pack  # noqa: E402
-from geometry.session_analysis import analyse_session  # noqa: E402
+from geometry.session_analysis import (analyse_session,  # noqa: E402
+                                       ear_shoulder_note)
 from geometry.session_report import format_report, segment_table  # noqa: E402
 from geometry.smoothing import RollingAngle  # noqa: E402
 from geometry.triangulation import triangulate_points  # noqa: E402
@@ -1568,9 +1569,27 @@ def _next_free_name(path: Path) -> Path:
     return path.with_name(f"{path.stem}-{int(time.time())}{path.suffix}")
 
 
+def _recheck_calibration(args):
+    """analyse 與 cohort 重算耳肩距用的標定。讀不到就回傳 (None, 說明)，不默默略過。"""
+    path = args.calibration
+    try:
+        return StereoCalibrationResult.load(path), None
+    except Exception as exc:  # 缺檔、壞檔、缺欄都一樣：照實印出來，分析照跑
+        return None, (f"標定檔 {path} 讀不到（{type(exc).__name__}: {exc}），"
+                      "這次分析沒有套用耳肩距檢查：2026-12-16 以前錄的 CSV 裡"
+                      "耳肩距不合理的幀仍當成可用。用 --calibration 指定標定檔")
+
+
+def _ear_shoulder_line(calib, problem, summaries) -> str:
+    return problem if calib is None else ear_shoulder_note(summaries)
+
+
 def _run_cohort(args) -> None:
     """把一整批記錄彙整起來。不碰相機。"""
-    cohort = collect(args.paths)
+    calib, problem = _recheck_calibration(args)
+    if problem:
+        print(problem)
+    cohort = collect(args.paths, calibration=calib)
     if not cohort.sessions:
         raise SystemExit(
             "沒有讀到任何可用的 CSV。確認路徑，以及那些檔案不是只有標題列"
@@ -1586,6 +1605,8 @@ def _run_cohort(args) -> None:
     groups = _subject_groups(args)
     order_groups = _order_groups(args)
     report = to_text(cohort, separation, rows, groups, order_groups)
+    # 寫進 cohort.txt 的第一行，事後看檔案也知道這一版有沒有補擋耳肩距。
+    report = _ear_shoulder_line(calib, problem, cohort.sessions) + "\n\n" + report
     print(report)
 
     if args.out is not None:
@@ -1637,14 +1658,20 @@ def _write_trip_csvs(out: Path, summaries, groups=None, order_groups=None) -> No
 
 def _run_analyse(args) -> None:
     """分析逐幀 CSV。不碰相機，所以在哪台機器上都跑得動。"""
+    calib, problem = _recheck_calibration(args)
+    if problem:
+        print(problem)
     summaries = []
     for path in args.csv:
         if not path.exists():
             raise SystemExit(f"{path} 不存在")
         summaries.append(analyse_session(
-            path, window=args.window, margin=args.margin, force_replay=args.replay
+            path, window=args.window, margin=args.margin, force_replay=args.replay,
+            calibration=calib,
         ))
     print(format_report(summaries))
+    print()
+    print(_ear_shoulder_line(calib, problem, summaries))
     if args.segments > 1:
         for summary in summaries:
             table = segment_table(summary, args.segments)
@@ -2045,7 +2072,9 @@ def _plan_analyse(parser, args, paths) -> None:
     buffer = io.StringIO()
     try:
         with contextlib.redirect_stdout(buffer):
-            _run_analyse(parser.parse_args(["analyse"] + [str(p) for p in paths]))
+            # 用這次量測的標定檔重算耳肩距，不靠 analyse 的預設路徑。
+            _run_analyse(parser.parse_args(
+                ["analyse", "--calibration", str(args.calibration)] + [str(p) for p in paths]))
     except (Exception, SystemExit) as exc:  # 分析出錯不該讓已量好的資料像是白量
         print(buffer.getvalue())
         print(f"analyse 出錯：{exc}。資料都已存好，把這段畫面拍照傳給使用者。", flush=True)

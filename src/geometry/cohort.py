@@ -246,8 +246,11 @@ class Separation:
         return Comparison(difference=mean, error=self.error_deg, spread=spread)
 
 
-def collect(paths: list[Path]) -> Cohort:
-    """讀進一批 CSV。資料夾會遞迴展開。"""
+def collect(paths: list[Path], calibration=None) -> Cohort:
+    """讀進一批 CSV。資料夾會遞迴展開。
+
+    `calibration` 照樣交給 `analyse_session`，給了才重算耳肩距。
+    """
     files: list[Path] = []
     for path in paths:
         path = Path(path)
@@ -258,7 +261,7 @@ def collect(paths: list[Path]) -> Cohort:
     sessions = []
     for file in files:
         try:
-            sessions.append(analyse_session(file))
+            sessions.append(analyse_session(file, calibration=calibration))
         except ValueError:
             # 空檔或只有標題列的檔案跳過。量測沒跑起來就會留下那種檔案，
             # 讓整批彙整因此中斷不合理。

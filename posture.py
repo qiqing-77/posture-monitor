@@ -67,10 +67,10 @@ from geometry.profile_reference import (compare as compare_profile,  # noqa: E40
                                         summarize_window)
 from geometry.rating_config import RatingConfigError  # noqa: E402
 from geometry.rating_import import RatingImportError  # noqa: E402
-from geometry.rating_pack import RatingPackError  # noqa: E402
+from geometry.rating_pack import RatingPackError, read_meta  # noqa: E402
 from geometry.rating_workflow import analyse_ratings, export_pack  # noqa: E402
 from geometry.session_analysis import (analyse_session,  # noqa: E402
-                                       ear_shoulder_note, recheck_note)
+                                       ear_shoulder_note, parse_number, recheck_note)
 from geometry.session_report import format_report, segment_table  # noqa: E402
 from geometry.smoothing import RollingAngle  # noqa: E402
 from geometry.triangulation import triangulate_points  # noqa: E402
@@ -96,7 +96,8 @@ from geometry.preflight import (FrameProbe, git_items,  # noqa: E402
                                 probe_items, verdict_lines)
 from geometry.preflight import Item as PreflightItem  # noqa: E402
 from geometry.preflight import all_clear as preflight_clear  # noqa: E402
-from geometry.run_plan import (MAX_REDO_PER_SEGMENT, ExistingSegment,  # noqa: E402
+from geometry.run_plan import (MAX_REDO_PER_SEGMENT, MAX_SIDE_REDO_PER_SEGMENT,  # noqa: E402
+                               ExistingSegment,
                                SubjectRow, assign_order, check_segment,
                                describe_offset, discard_segment,
                                estimated_minutes, load_plan, parse_offset,
@@ -2020,7 +2021,8 @@ def _plan_checker(args):
     def check(recording, recordings, baseline, first_upright):
         reviews = review(recordings, baseline)
         segment = reviews[-1]
-        result = check_segment(segment, first_upright_after_baseline=first_upright)
+        result = check_segment(segment, first_upright_after_baseline=first_upright,
+                               measured_angle_deg=_measured_angle(recording))
         problems = list(result.problems)
         # 提早結束的段幀數不夠，略過率再好看也不能當成量完。
         if recording.interrupted:
@@ -2035,7 +2037,8 @@ def _plan_checker(args):
             print(f"   - {problem}", flush=True)
         # 重量時舊檔搬走，編號會沿用，所以 (條件, 編號) 認得出是同一段。
         key = (recording.condition, recording.trial)
-        if redo_counts.get(key, 0) >= MAX_REDO_PER_SEGMENT:
+        limit = MAX_SIDE_REDO_PER_SEGMENT if result.wrong_tilt else MAX_REDO_PER_SEGMENT
+        if redo_counts.get(key, 0) >= limit:
             print("  這一段已經重量過，不再重量，留給事後判讀", flush=True)
             return "keep"
         question = ("要重取基準並重量這一段嗎？（受試者不用起身）"
@@ -2050,6 +2053,13 @@ def _plan_checker(args):
         return "rebaseline" if result.retake_baseline else "redo"
 
     return check
+
+
+def _measured_angle(recording) -> float | None:
+    """這一段開始時量角器的讀數（CSV 標頭的 measured_angle_deg）。沒有就是 None。"""
+    if recording.log_path is None or not Path(recording.log_path).exists():
+        return None
+    return parse_number(read_meta(recording.log_path).get("measured_angle_deg", ""))
 
 
 def _warn_turned_before(recordings, reviews) -> None:

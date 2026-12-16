@@ -45,3 +45,94 @@ def test_the_operator_prompt_is_printed_even_with_a_preview(capsys):
     posture._prompt("── 第 2 段／共 3 段　右傾 30°　60 秒 ──", False,
                     instruction=("右傾", "tilt right"))
     assert "右傾 30°" in capsys.readouterr().out
+
+
+# ---- 沒彎到（2026-12-16） ---------------------------------------------
+
+def _check(condition, sym, measured):
+    return check_segment(_review(condition, sym), first_upright_after_baseline=False,
+                         measured_angle_deg=measured)
+
+
+def test_barely_tilting_against_the_protractor_fails_the_check():
+    """實機：量角器 20°，θ_sym 只有 −1.6°。方向檢查（−3° 才算錯邊）抓不到。"""
+    result = _check("tilt-left", -1.6, 20.0)
+    assert not result.ok and result.wrong_tilt
+    assert "沒彎到" in result.problems[0]
+    assert not _check("tilt-right", +1.0, 20.0).ok
+
+
+def test_the_no_tilt_check_is_lenient():
+    """θ_sym 量肩線、量角器量上身，本來就不相等。到 1/5 就放過。"""
+    assert _check("tilt-left", +4.0, 20.0).ok
+    assert _check("tilt-right", -6.0, 30.0).ok
+    assert _check("tilt-left", +2.5, 10.0).ok
+
+
+def test_no_protractor_or_a_tiny_angle_skips_the_no_tilt_check():
+    assert _check("tilt-left", 0.0, None).ok
+    assert _check("tilt-left", 0.0, 4.0).ok
+
+
+def test_the_wrong_side_is_flagged_for_the_extra_redo():
+    result = _check("tilt-left", -13.9, 15.0)
+    assert result.wrong_tilt and "彎錯邊" in result.problems[0]
+    assert not _check("upright", -9.0, None).wrong_tilt
+
+
+def test_a_wrong_tilt_gets_one_more_redo_than_other_problems():
+    from geometry.run_plan import MAX_REDO_PER_SEGMENT, MAX_SIDE_REDO_PER_SEGMENT
+    assert MAX_SIDE_REDO_PER_SEGMENT == MAX_REDO_PER_SEGMENT + 1
+
+
+def _tilt_recording(tmp_path, sym, measured=20.0):
+    """一段 tilt-left 的錄製，CSV 標頭記著量角器讀數。"""
+    from pathlib import Path
+    from geometry.recording import Recording, Session
+    from geometry.smoothing import RollingAngle
+    csv = Path(tmp_path) / "sessions" / "S02" / "tilt-left-1.csv"
+    csv.parent.mkdir(parents=True, exist_ok=True)
+    csv.write_text(f"# measured_angle_deg={measured:g}\nframe\n", encoding="utf-8")
+    session = Session()
+    for _ in range(98):
+        session.add((1.0, sym))
+    return Recording(session=session, ca_window=RollingAngle(30), sym_window=RollingAngle(30),
+                     rejected=2, frames=100, log_path=csv, condition="tilt-left", trial=1,
+                     azimuths=[40.0] * 98)
+
+
+def _checker(tmp_path, monkeypatch, replies):
+    from types import SimpleNamespace
+    import posture
+    answers = list(replies)
+    monkeypatch.setattr("builtins.input", lambda prompt="": answers.pop(0))
+    args = SimpleNamespace(out_dir=tmp_path / "sessions", subject="S02")
+    return posture._plan_checker(args)
+
+
+def test_a_segment_bent_the_wrong_way_gets_a_second_redo(tmp_path, monkeypatch, capsys):
+    """2026-12-16：重量一次之後還是彎反，舊規則直接留下來進分析。現在多給一次。"""
+    check = _checker(tmp_path, monkeypatch, ["y", "y"])
+    actions = [check(_tilt_recording(tmp_path, -10.0), [_tilt_recording(tmp_path, -10.0)],
+                     None, False) for _ in range(3)]
+    assert actions == ["redo", "redo", "keep"]
+    assert "已經重量過" in capsys.readouterr().out
+
+
+def test_other_problems_still_get_only_one_redo(tmp_path, monkeypatch):
+    """略過率太高這類問題維持一次，不因為側傾放寬而跟著變多。"""
+    check = _checker(tmp_path, monkeypatch, ["y"])
+
+    def bad():
+        recording = _tilt_recording(tmp_path, +15.0)
+        return __import__("dataclasses").replace(recording, rejected=40, frames=138)
+    actions = [check(bad(), [bad()], None, False) for _ in range(2)]
+    assert actions == ["redo", "keep"]
+
+
+def test_the_protractor_reading_is_taken_from_the_csv_header(tmp_path, monkeypatch, capsys):
+    """量角器 20°、θ_sym +1°：靠標頭的讀數才知道是沒彎到。"""
+    check = _checker(tmp_path, monkeypatch, ["n"])
+    recording = _tilt_recording(tmp_path, +1.0)
+    assert check(recording, [recording], None, False) == "keep"
+    assert "沒彎到" in capsys.readouterr().out

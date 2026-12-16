@@ -261,9 +261,12 @@ class _Studio:
         if quiet:
             self.quiet.append(log.path.name)
         rate, ca = self.bad.get(len(self.records), (0.02, 1.0))
+        # 側傾段真的往該彎的那邊彎，否則會被「沒彎到」的當場檢查擋下。
+        name = log.path.name
+        sym = 15.0 if name.startswith("tilt-left") else -15.0 if name.startswith("tilt-right") else 1.0
         session = Session()
         for _ in range(98):
-            session.add((ca, 1.0))
+            session.add((ca, sym))
         rejected = int(round(rate * 100))
         return Recording(session=session, ca_window=RollingAngle(30),
                          sym_window=RollingAngle(30), rejected=rejected,

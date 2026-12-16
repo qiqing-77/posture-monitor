@@ -42,10 +42,22 @@ ORDER_A = "A"
 # 一段最多當場重量幾次。重量一次還是不過，多半是受試者或架設的問題，
 # 再量也只是讓下一位受試者等，記下來交給事後判讀。
 MAX_REDO_PER_SEGMENT = 1
+# 側傾彎錯邊或沒彎到，最多重量幾次。比上面多一次：2026-12-16 查到兩段都是第一次
+# 彎對、因為轉身被重量，重量版卻彎反或幾乎沒彎，而重量次數已用完，就這樣留下來進了
+# 分析。側傾一段只要一分鐘，多給一次機會的代價小。
+MAX_SIDE_REDO_PER_SEGMENT = 2
 
 # 側傾段的 θ_sym 往反方向超過這麼多度就當作彎錯邊。3° 是設計值：2026-12-08
 # 一位受試者側傾 B 兩段左右做反（約 +6°、−7°），當場沒有任何提示。
 WRONG_SIDE_MIN_DEG = 3.0
+
+# 側傾段的 θ_sym 往該彎的方向不到量角器角度的這個比例，就當作沒彎到。刻意放寬
+# （使用者 2026-12-16：不要判太嚴）：全部 195 段有量角器值的側傾裡，往預期方向
+# 不到 1/5 的有 22 段，其中 12 段本來就彎錯邊；比例是 θ_sym 與量角器的比，
+# 量角器量上身、θ_sym 量肩線，兩者本來就不相等，所以門檻遠低於 1。
+NO_TILT_FRACTION = 0.2
+# 量角器小於這個值時不判沒彎到，免得 1/5 小到落在雜訊裡。
+NO_TILT_MIN_ANGLE_DEG = 5.0
 
 
 @dataclass(frozen=True)
@@ -362,13 +374,16 @@ class SegmentCheck:
 
     problems: tuple[str, ...]
     retake_baseline: bool = False
+    # 側傾彎錯邊或沒彎到。重量上限另算（MAX_SIDE_REDO_PER_SEGMENT）。
+    wrong_tilt: bool = False
 
     @property
     def ok(self) -> bool:
         return not self.problems
 
 
-def check_segment(review, *, first_upright_after_baseline: bool) -> SegmentCheck:
+def check_segment(review, *, first_upright_after_baseline: bool,
+                  measured_angle_deg: float | None = None) -> SegmentCheck:
     """`study.review()` 給的一段，加上「基準與第一段端正坐」這一條。
 
     相機掉線不在這裡處理：`study` 本身就會重新找相機、同一段重量。
@@ -385,11 +400,21 @@ def check_segment(review, *, first_upright_after_baseline: bool) -> SegmentCheck
         problems.append(f"轉身 {review.turned_deg:+.0f}°"
                         f"（上限 {TURN_LIMIT_DEG:.0f}°）。提醒臉和肩膀朝前")
     sign = TILT_SIGN.get(review.condition)
-    if (sign is not None and review.theta_sym_deg is not None
-            and sign * review.theta_sym_deg < -WRONG_SIDE_MIN_DEG):
-        expected = "正" if sign > 0 else "負"
-        problems.append(f"彎錯邊：{condition_label(review.condition)}的 θ_sym 應為{expected}，"
-                        f"量到 {review.theta_sym_deg:+.1f}°。照受試者自己的左右重做")
+    wrong_tilt = False
+    if sign is not None and review.theta_sym_deg is not None:
+        toward = sign * review.theta_sym_deg
+        if toward < -WRONG_SIDE_MIN_DEG:
+            wrong_tilt = True
+            expected = "正" if sign > 0 else "負"
+            problems.append(f"彎錯邊：{condition_label(review.condition)}的 θ_sym 應為{expected}，"
+                            f"量到 {review.theta_sym_deg:+.1f}°。照受試者自己的左右重做")
+        elif (measured_angle_deg is not None
+              and abs(measured_angle_deg) >= NO_TILT_MIN_ANGLE_DEG
+              and toward < NO_TILT_FRACTION * abs(measured_angle_deg)):
+            wrong_tilt = True
+            problems.append(f"沒彎到：量角器 {abs(measured_angle_deg):g}°，θ_sym 只有 "
+                            f"{review.theta_sym_deg:+.1f}°。重新用量角器調好角度，"
+                            "碰一下該往下壓的那一側肩膀再開始")
     retake = False
     if (first_upright_after_baseline and review.condition == UPRIGHT
             and review.theta_ca_deg is not None
@@ -398,7 +423,7 @@ def check_segment(review, *, first_upright_after_baseline: bool) -> SegmentCheck
         problems.append(f"端正坐離基準 {review.theta_ca_deg:+.1f}°"
                         f"（上限 {BASELINE_UPRIGHT_LIMIT_DEG:.0f}°），基準不可靠。"
                         "建議重取基準再量（不用起身）")
-    return SegmentCheck(tuple(problems), retake)
+    return SegmentCheck(tuple(problems), retake, wrong_tilt)
 
 
 def discard_dir(root: Path, subject: str) -> Path:

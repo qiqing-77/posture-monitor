@@ -63,10 +63,20 @@ def test_barely_tilting_against_the_protractor_fails_the_check():
 
 
 def test_the_no_tilt_check_is_lenient():
-    """θ_sym 量肩線、量角器量上身，本來就不相等。到 1/5 就放過。"""
-    assert _check("tilt-left", +4.0, 20.0).ok
-    assert _check("tilt-right", -6.0, 30.0).ok
+    """θ_sym 量肩線、量角器量上身，本來就不相等。只要往該彎的方向有動就放過。
+
+    實機 98 段裡比值 0.1～0.2 的有 4 段（量角器 20°、θ_sym 2～4°），不重量。
+    """
+    assert _check("tilt-left", +1.0, 20.0).ok
+    assert _check("tilt-right", -0.5, 30.0).ok
     assert _check("tilt-left", +2.5, 10.0).ok
+
+
+def test_not_moving_toward_the_side_at_all_is_no_tilt():
+    """往該彎的方向 0 以下、又沒到彎錯邊的 −3°：實機有一段 −0.4°。"""
+    assert _check("tilt-left", -0.4, 15.0).wrong_tilt
+    assert _check("tilt-left", 0.0, 20.0).wrong_tilt
+    assert _check("tilt-right", +2.2, 15.0).wrong_tilt
 
 
 def test_no_protractor_or_a_tiny_angle_skips_the_no_tilt_check():
@@ -131,8 +141,8 @@ def test_other_problems_still_get_only_one_redo(tmp_path, monkeypatch):
 
 
 def test_the_protractor_reading_is_taken_from_the_csv_header(tmp_path, monkeypatch, capsys):
-    """量角器 20°、θ_sym +1°：靠標頭的讀數才知道是沒彎到。"""
+    """量角器 20°、θ_sym −0.4°：靠標頭的讀數才知道是沒彎到。"""
     check = _checker(tmp_path, monkeypatch, ["n"])
-    recording = _tilt_recording(tmp_path, +1.0)
+    recording = _tilt_recording(tmp_path, -0.4)
     assert check(recording, [recording], None, False) == "keep"
     assert "沒彎到" in capsys.readouterr().out

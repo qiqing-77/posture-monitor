@@ -51,12 +51,13 @@ MAX_SIDE_REDO_PER_SEGMENT = 2
 # 一位受試者側傾 B 兩段左右做反（約 +6°、−7°），當場沒有任何提示。
 WRONG_SIDE_MIN_DEG = 3.0
 
-# 側傾段的 θ_sym 往該彎的方向不到量角器角度的這個比例，就當作沒彎到。刻意放寬
-# （使用者 2026-12-16：不要判太嚴）：全部 195 段有量角器值的側傾裡，往預期方向
-# 不到 1/5 的有 22 段，其中 12 段本來就彎錯邊；比例是 θ_sym 與量角器的比，
-# 量角器量上身、θ_sym 量肩線，兩者本來就不相等，所以門檻遠低於 1。
-NO_TILT_FRACTION = 0.2
-# 量角器小於這個值時不判沒彎到，免得 1/5 小到落在雜訊裡。
+# 側傾段的 θ_sym 往該彎的方向不到量角器角度的這個比例，就當作沒彎到。取 0，也就是
+# 完全沒往該彎的方向動才算（使用者 2026-12-16 決定，原本試的 1/5 偏嚴）。
+# θ_sym 與量角器的比值在實機 98 段裡從 0 到 0.5 連續分布、沒有斷點，中位數 0.75：
+# 量角器量上身、θ_sym 量肩線，有人肩線本來就跟得少，比值小不代表沒做到指令。
+# 0 以下的 6 段則不管怎麼解讀都不是指令要的姿勢。
+NO_TILT_FRACTION = 0.0
+# 量角器小於這個值時不判沒彎到，免得小角度的段落被雜訊判成沒動。
 NO_TILT_MIN_ANGLE_DEG = 5.0
 
 
@@ -410,7 +411,7 @@ def check_segment(review, *, first_upright_after_baseline: bool,
                             f"量到 {review.theta_sym_deg:+.1f}°。照受試者自己的左右重做")
         elif (measured_angle_deg is not None
               and abs(measured_angle_deg) >= NO_TILT_MIN_ANGLE_DEG
-              and toward < NO_TILT_FRACTION * abs(measured_angle_deg)):
+              and toward <= NO_TILT_FRACTION * abs(measured_angle_deg)):
             wrong_tilt = True
             problems.append(f"沒彎到：量角器 {abs(measured_angle_deg):g}°，θ_sym 只有 "
                             f"{review.theta_sym_deg:+.1f}°。重新用量角器調好角度，"

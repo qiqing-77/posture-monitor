@@ -398,9 +398,25 @@ def recheck_ear_shoulder(rows: list[dict], calib) -> EarShoulderRecheck:
     return EarShoulderRecheck(rejected=rejected, unchecked=unchecked)
 
 
+def read_checked_rows(path: Path, calibration=None):
+    """`read_rows` 加上耳肩距重算：回傳 (rows, meta, EarShoulderRecheck 或 None)。
+
+    kinovea、ratings、profile-ref 這些自己讀 CSV、看 usable 欄的地方都走這裡，
+    與 analyse、cohort 用同一個門檻與同一套重算。沒給標定時與 `read_rows` 相同。
+    """
+    rows, meta = read_rows(path)
+    check = None if calibration is None else recheck_ear_shoulder(rows, calibration)
+    return rows, meta, check
+
+
 def ear_shoulder_note(summaries: list[SessionSummary]) -> str:
     """分析結束時印的一行：耳肩距重算擋掉幾幀、有幾幀因為缺像素欄沒檢查到。"""
-    checked = [s.ear_shoulder for s in summaries if s.ear_shoulder is not None]
+    return recheck_note([s.ear_shoulder for s in summaries])
+
+
+def recheck_note(results: list) -> str:
+    """幾份 CSV 的 `EarShoulderRecheck` 合起來的一行說明。None（沒重算的檔）不算。"""
+    checked = [r for r in results if r is not None]
     rejected = sum(r.rejected for r in checked)
     unchecked = sum(r.unchecked for r in checked)
     shortest, longest = _PLAUSIBLE_EAR_SHOULDER_MM

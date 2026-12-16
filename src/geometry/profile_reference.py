@@ -24,7 +24,7 @@ import numpy as np
 
 from pose.keypoints import PersonKeypoints
 
-from .session_analysis import read_rows
+from .session_analysis import read_checked_rows
 from .uncertainty import standard_error
 
 SIDES = ("right", "left")
@@ -251,11 +251,15 @@ class StereoSegment:
     frames: int
     mean_deg: float | None
     se_deg: float | None
+    ear_shoulder: object = None     # 耳肩距重算結果，沒給標定時是 None
 
 
-def stereo_segment(path: Path) -> StereoSegment:
-    """讀雙目的逐幀 CSV，取 usable 幀的 3D θ_CA 原始值平均與批次平均誤差。"""
-    rows, _ = read_rows(Path(path))
+def stereo_segment(path: Path, calibration=None) -> StereoSegment:
+    """讀雙目的逐幀 CSV，取 usable 幀的 3D θ_CA 原始值平均與批次平均誤差。
+
+    給了 `calibration` 就先重算耳肩距（`read_checked_rows`），錯配的幀不進平均。
+    """
+    rows, _, check = read_checked_rows(Path(path), calibration)
     values = []
     for row in rows:
         if row.get("usable") != "1":
@@ -267,9 +271,10 @@ def stereo_segment(path: Path) -> StereoSegment:
             except ValueError:
                 pass
     if len(values) < _MIN_USABLE_FRAMES:
-        return StereoSegment(str(path), len(values), None, None)
+        return StereoSegment(str(path), len(values), None, None, check)
     arr = np.array(values, dtype=float)
-    return StereoSegment(str(path), len(values), float(arr.mean()), standard_error(arr))
+    return StereoSegment(str(path), len(values), float(arr.mean()), standard_error(arr),
+                         check)
 
 
 @dataclass

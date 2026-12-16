@@ -176,3 +176,67 @@ def test_a_good_calibration_prints_how_many_frames_were_skipped(tmp_path, capsys
     out = capsys.readouterr().out
     assert "1 幀原本記成可用，改為略過" in out
     assert "沒有套用" not in out
+
+
+# ---- kinovea、ratings、profile-ref 也走同一套重算 ----------------------------
+
+_MISPAIRED = SHOULDER_R + np.array([500.0, 0.0, 0.0])
+
+
+def test_kinovea_does_not_compare_a_mispaired_frame(tmp_path):
+    from types import SimpleNamespace
+
+    from geometry.kinovea import EAR_SHOULDER_IMAGE, match_images
+    path = _write(tmp_path, [_row(1, ear_r=_ear_above(SHOULDER_R, 170.0)),
+                             _row(2, ear_r=_MISPAIRED, ca=92.0)], name="tilt-left-1.csv")
+    annotated = SimpleNamespace(annotations=[SimpleNamespace(blind_id=b, angle=5.0)
+                                             for b in ("a", "b")])
+    key = {b: SimpleNamespace(segment_csv=str(path), subject="P01", segment="P01/tilt-left-1.csv",
+                              condition="tilt-left", frame=str(f))
+           for b, f in (("a", 1), ("b", 2))}
+    before = {i.blind_id: i.reason for i in match_images(annotated, key)}
+    after = {i.blind_id: i.reason for i in match_images(annotated, key, CALIB)}
+    assert before == {"a": "", "b": ""}
+    assert after == {"a": "", "b": EAR_SHOULDER_IMAGE}
+
+
+def test_the_absolute_alarm_does_not_count_a_mispaired_frame(tmp_path):
+    from geometry.rating_alarm import _read_rows, absolute_call
+    path = _write(tmp_path, [_row(1, ear_r=_ear_above(SHOULDER_R, 170.0), ca=8.0),
+                             _row(2, ear_r=_MISPAIRED, ca=92.0)])
+    thresholds = {"theta_ca_deg": 10.0}
+    rows, check = _read_rows(path)
+    assert check is None
+    assert absolute_call(rows, thresholds, 0.5).alarm is True      # 92° 那一幀算成超標
+    rows, check = _read_rows(path, CALIB)
+    assert check.rejected == 1
+    call = absolute_call(rows, thresholds, 0.5)
+    assert call.alarm is False and call.frames == 1
+
+
+def test_profile_ref_leaves_a_mispaired_frame_out_of_the_stereo_mean(tmp_path):
+    from geometry.profile_reference import stereo_segment
+    rows = [_row(i, ear_r=_ear_above(SHOULDER_R, 170.0), ca=10.0) for i in range(1, 7)]
+    rows.append(_row(7, ear_r=_MISPAIRED, ca=94.0))
+    path = _write(tmp_path, rows)
+    assert stereo_segment(path).mean_deg == pytest.approx(22.0)
+    checked = stereo_segment(path, CALIB)
+    assert checked.mean_deg == pytest.approx(10.0)
+    assert checked.frames == 6 and checked.ear_shoulder.rejected == 1
+
+
+@pytest.mark.parametrize("mode", ["ratings", "kinovea", "profile-ref"])
+def test_the_other_readers_default_to_the_same_calibration(mode):
+    argv = {"ratings": ["ratings", "--key", "k.csv", "--config", "c.json"],
+            "kinovea": ["kinovea", "--key", "k.csv"],
+            "profile-ref": ["profile-ref", "clip.mp4"]}[mode]
+    args = posture.build_parser().parse_args(argv)
+    assert str(args.calibration).replace("\\", "/") == "data/calibration_output/stereo.npz"
+
+
+def test_ratings_says_when_the_check_was_not_applied(tmp_path, capsys):
+    args = posture.build_parser().parse_args(
+        ["ratings", "--key", str(tmp_path / "k.csv"), "--config", str(tmp_path / "c.json"),
+         "--calibration", str(tmp_path / "nope.npz")])
+    posture._run_ratings(args)
+    assert "沒有套用耳肩距檢查" in capsys.readouterr().out

@@ -14,6 +14,7 @@ from .rating_pack import find_items, write_pack
 from .rating_report import (NO_RATINGS, alarm_text, coverage_text,
                             reliability_text, segments_csv)
 from .rating_stats import BOOTSTRAP_REPS
+from .session_analysis import recheck_note
 
 
 def export_pack(paths: list[Path], out_dir: Path, raters: list[str],
@@ -52,7 +53,7 @@ def export_pack(paths: list[Path], out_dir: Path, raters: list[str],
 
 def analyse_ratings(key_path: Path, rating_paths: list[Path], config_path: Path,
                     sessions_root: Path | None = None, out_dir: Path | None = None,
-                    reps: int = BOOTSTRAP_REPS) -> str:
+                    reps: int = BOOTSTRAP_REPS, calibration=None) -> str:
     """讀評分、算信度與有效警報。沒有評分檔時回傳「沒有評分檔」的說明，不丟例外。"""
     files = find_rating_files(rating_paths)
     if not files:
@@ -66,7 +67,7 @@ def analyse_ratings(key_path: Path, rating_paths: list[Path], config_path: Path,
         return (coverage_text(ratings, len(key)) + "\n"
                 f"{NO_RATINGS}：評分表裡沒有任何填好的列，信度與有效警報跳過。")
     rel = reliability(ratings, key, config, reps)
-    results = segment_results(ratings, key, config, sessions_root)
+    results = segment_results(ratings, key, config, sessions_root, calibration)
     summaries = summarise(results, config)
     comparison = compare_methods(results, config, summaries)
     report = "\n\n".join([
@@ -74,6 +75,9 @@ def analyse_ratings(key_path: Path, rating_paths: list[Path], config_path: Path,
         reliability_text(rel),
         alarm_text(results, summaries, comparison, config),
     ])
+    if calibration is not None:
+        report += ("\n\n" + recheck_note([r.ear_shoulder for r in results])
+                   + "（只影響絕對門檻那一法；相對基準看的是錄製當下存的判定）")
     if out_dir is not None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)

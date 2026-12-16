@@ -40,12 +40,14 @@ from .agreement import Agreement, limits_of_agreement
 from .rating_import import find_rating_files, read_key
 from .rating_pack import PackResult, find_items, write_pack
 from .rating_stats import Interval, bootstrap
-from .session_analysis import (STALE_LEAD_FRAMES, correlation, has_stale_lead,
-                               parse_number, read_rows)
+from .session_analysis import (EAR_SHOULDER_RECHECK, STALE_LEAD_FRAMES, correlation,
+                               has_stale_lead, parse_number, read_checked_rows)
 from .study import is_tilt
 
 COLUMN = "kinovea_shoulder_deg"
 LIMIT_DEG = 90.0
+# 那一幀錄製時記成可用，分析重算耳肩距後改為略過（背景另一個人的點被接成耳與肩）。
+EAR_SHOULDER_IMAGE = "系統那一幀耳肩距不合理（重算），點可能接到別人身上"
 # 受試者少於這個數時不給相關係數的信賴區間：以受試者為單位重抽，人太少沒有意義。
 MIN_SUBJECTS_FOR_INTERVAL = 5
 DEFAULT_PER_SEGMENT = 3
@@ -205,8 +207,11 @@ def _signed_protractor(meta: dict[str, str], condition: str) -> float | None:
     return mean if condition == "tilt-left" else -mean
 
 
-def match_images(annotated: AnnotationSet, key: dict) -> list[Image]:
-    """每張標過的圖回到 CSV 的那一幀，取原始 θ_sym。多位標註者標同一張時取平均。"""
+def match_images(annotated: AnnotationSet, key: dict, calibration=None) -> list[Image]:
+    """每張標過的圖回到 CSV 的那一幀，取原始 θ_sym。多位標註者標同一張時取平均。
+
+    給了 `calibration` 就先重算耳肩距（`read_checked_rows`），錯配的那一幀不拿來比。
+    """
     by_blind: dict[str, list[float]] = {}
     for item in annotated.annotations:
         by_blind.setdefault(item.blind_id, []).append(item.angle)
@@ -217,7 +222,7 @@ def match_images(annotated: AnnotationSet, key: dict) -> list[Image]:
         path = row_key.segment_csv
         if path not in cache:
             try:
-                rows, meta = read_rows(Path(path))
+                rows, meta, _ = read_checked_rows(Path(path), calibration)
                 cache[path] = ({int(float(r["frame"])): r for r in rows if r.get("frame")},
                                meta)
             except (OSError, ValueError, KeyError) as exc:
@@ -241,6 +246,8 @@ def match_images(annotated: AnnotationSet, key: dict) -> list[Image]:
             reason = "上一段留在相機緩衝裡的舊影格，不屬於這一段"
         elif row is None:
             reason = "CSV 裡沒有這一幀"
+        elif (row.get("reject_reason") or "").startswith(EAR_SHOULDER_RECHECK):
+            reason = EAR_SHOULDER_IMAGE
         elif str(row.get("usable", "")).strip().lower() not in ("1", "true"):
             reason = "系統那一幀被略過（沒有有效角度）"
         else:
@@ -305,8 +312,9 @@ def _cell_order(label: str):
     return (0 if name == "tilt-left" else 1, value)
 
 
-def analyse(annotated: AnnotationSet, key: dict, reps: int | None = None) -> KinoveaReport:
-    images = match_images(annotated, key)
+def analyse(annotated: AnnotationSet, key: dict, reps: int | None = None,
+            calibration=None) -> KinoveaReport:
+    images = match_images(annotated, key, calibration)
     report = KinoveaReport(annotated.annotators, images, annotated.missing)
     used = report.used
     if used:
@@ -461,7 +469,7 @@ def export_summary(paths: list[Path], out_dir: Path, annotators: list[str],
 
 
 def import_report(key_path: Path, sheets: list[Path], out_dir: Path | None = None,
-                  reps: int | None = None) -> str:
+                  reps: int | None = None, calibration=None) -> str:
     """讀回標註、對回逐幀 CSV、回傳報告。給了 out_dir 就寫報告與逐張 CSV。
 
     問題都以 KinoveaImportError 或 ValueError／FileNotFoundError 丟出，呼叫端轉成訊息。
@@ -470,8 +478,11 @@ def import_report(key_path: Path, sheets: list[Path], out_dir: Path | None = Non
     if not sheets:
         return "沒有標註檔。標註者填好 rating_sheet.csv 之後用 --sheets 指給我。"
     annotated = read_annotations(sheets, key)
-    report = analyse(annotated, key, reps)
+    report = analyse(annotated, key, reps, calibration)
     text = report_text(report)
+    if calibration is not None:
+        dropped = sum(i.reason == EAR_SHOULDER_IMAGE for i in report.images)
+        text += f"\n\n耳肩距檢查（從像素座標重算）：{dropped} 張圖的那一幀改為略過，不列入比較"
     if out_dir is not None:
         out_dir = Path(out_dir)
         out_dir.mkdir(parents=True, exist_ok=True)

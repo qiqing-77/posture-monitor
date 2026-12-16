@@ -143,7 +143,7 @@ def test_the_analysis_counts_only_this_segments_frames(tmp_path):
 
 
 def test_the_rating_alarm_reads_the_same_rows(tmp_path):
-    assert [r["frame"] for r in alarm_rows(_csv(tmp_path))][0] == "5"
+    assert [r["frame"] for r in alarm_rows(_csv(tmp_path))[0]][0] == "5"
 
 
 def test_packs_leave_out_the_first_snapshot_of_an_old_segment(tmp_path):

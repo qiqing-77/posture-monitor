@@ -70,7 +70,7 @@ from geometry.rating_import import RatingImportError  # noqa: E402
 from geometry.rating_pack import RatingPackError  # noqa: E402
 from geometry.rating_workflow import analyse_ratings, export_pack  # noqa: E402
 from geometry.session_analysis import (analyse_session,  # noqa: E402
-                                       ear_shoulder_note)
+                                       ear_shoulder_note, recheck_note)
 from geometry.session_report import format_report, segment_table  # noqa: E402
 from geometry.smoothing import RollingAngle  # noqa: E402
 from geometry.triangulation import triangulate_points  # noqa: E402
@@ -1710,17 +1710,23 @@ def _run_kinovea_pack(args) -> None:
 
 def _run_kinovea(args) -> None:
     """讀回 Kinovea 標註，對回同一幀的 3D θ_sym 算相關。沒有標註檔時照實說。"""
+    calib, problem = _recheck_calibration(args)
+    if problem:
+        print(problem)
     try:
-        print(import_report(args.key, args.sheets, args.out, args.bootstrap))
+        print(import_report(args.key, args.sheets, args.out, args.bootstrap, calib))
     except (KinoveaImportError, FileNotFoundError, ValueError) as exc:
         raise SystemExit(str(exc))
 
 
 def _run_ratings(args) -> None:
     """讀回評分，算評分者信度與有效警報。沒有評分檔時照實說，不當掉。"""
+    calib, problem = _recheck_calibration(args)
+    if problem:
+        print(problem)
     try:
         print(analyse_ratings(args.key, args.ratings, args.config, args.sessions,
-                              args.out, args.bootstrap))
+                              args.out, args.bootstrap, calib))
     except (RatingImportError, RatingConfigError, FileNotFoundError, ValueError) as exc:
         raise SystemExit(str(exc))
 
@@ -1791,6 +1797,9 @@ def _run_profile_ref(args) -> None:
         if not sep or name not in {w[0] for w in windows}:
             raise SystemExit(f"--stereo-csv 要寫成 時間窗名稱=CSV路徑，名稱要在 --windows 裡，收到 {item!r}")
         stereo_paths[name] = Path(path)
+    calib, problem = (None, None) if not stereo_paths else _recheck_calibration(args)
+    if problem:
+        print(problem)
 
     engine = _build_engine(args)
     samples = []
@@ -1802,9 +1811,12 @@ def _run_profile_ref(args) -> None:
 
     summaries = [summarize_window(name, samples, start, end, up, facing)
                  for name, start, end in windows]
-    comparisons = [compare_profile(s, stereo_segment(stereo_paths[s.name]))
-                   for s in summaries if s.name in stereo_paths]
+    stereo = {name: stereo_segment(path, calib) for name, path in stereo_paths.items()}
+    comparisons = [compare_profile(s, stereo[s.name])
+                   for s in summaries if s.name in stereo]
     lines = report_lines(summaries, comparisons)
+    if stereo:
+        lines += ["", problem or recheck_note([s.ear_shoulder for s in stereo.values()])]
     print("\n".join(lines))
 
     if args.out is not None:

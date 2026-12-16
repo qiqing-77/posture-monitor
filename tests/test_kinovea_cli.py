@@ -44,8 +44,11 @@ def test_reading_back_with_no_sheet_says_so_instead_of_crashing(tmp_path, capsys
     posture._run_kinovea_pack(_pack_args(tmp_path, root))
     capsys.readouterr()
     posture._run_kinovea(SimpleNamespace(key=tmp_path / "key" / "key.csv", sheets=[],
-                                         out=None, bootstrap=None))
-    assert "沒有標註檔" in capsys.readouterr().out
+                                         out=None, bootstrap=None,
+                                         calibration=tmp_path / "none.npz"))
+    out = capsys.readouterr().out
+    assert "沒有標註檔" in out
+    assert "沒有套用耳肩距檢查" in out
 
 
 def test_reading_back_writes_the_report_and_the_image_table(tmp_path, capsys):
@@ -56,7 +59,8 @@ def test_reading_back_writes_the_report_and_the_image_table(tmp_path, capsys):
     capsys.readouterr()
     result = tmp_path / "result"
     posture._run_kinovea(SimpleNamespace(key=key_path, sheets=[tmp_path / "pack"],
-                                         out=result, bootstrap=100))
+                                         out=result, bootstrap=100,
+                                         calibration=tmp_path / "none.npz"))
     out = capsys.readouterr().out
     assert "Pearson r" in out and "納入 24 張" in out
     assert (result / "kinovea.txt").exists() and (result / "kinovea_images.csv").exists()
@@ -73,4 +77,5 @@ def test_a_bad_sheet_is_reported_as_a_plain_message(tmp_path):
     with pytest.raises(SystemExit, match="要是數字"):
         posture._run_kinovea(SimpleNamespace(key=tmp_path / "key" / "key.csv",
                                              sheets=[tmp_path / "pack"], out=None,
-                                             bootstrap=None))
+                                             bootstrap=None,
+                                             calibration=tmp_path / "none.npz"))

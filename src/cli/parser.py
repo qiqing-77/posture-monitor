@@ -155,6 +155,7 @@ def _add_offline_commands(sub) -> None:
                     help="把報告與逐段 CSV 寫到這個資料夾")
     rt.add_argument("--bootstrap", type=int, default=2000,
                     help="信賴區間的 bootstrap 次數")
+    _add_recheck_args(rt)
 
     kp = sub.add_parser("kinovea-pack",
                         help="匯出給 Kinovea 標註者的側傾原圖包，不需要相機")
@@ -187,6 +188,7 @@ def _add_offline_commands(sub) -> None:
                     help="把報告與逐張 CSV 寫到這個資料夾")
     kn.add_argument("--bootstrap", type=int, default=None,
                     help="相關係數信賴區間的 bootstrap 次數（受試者至少 5 位才給區間）")
+    _add_recheck_args(kn)
 
     sj = sub.add_parser("subjects",
                         help="列出每位受試者的組別與每一趟做到哪裡，不需要相機")
@@ -218,6 +220,7 @@ def _add_offline_commands(sub) -> None:
                     help="每秒取樣幾幀。影片會依它抽樣；圖片資料夾每張當作 1/fps 秒")
     pr.add_argument("--out", type=Path, default=None,
                     help="把報告與逐幀 CSV 寫到這個資料夾")
+    _add_recheck_args(pr)
     _add_model_args(
         pr,
         min_confidence_help="低於這個信心度的耳或肩不用",

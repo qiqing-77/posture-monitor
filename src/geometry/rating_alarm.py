@@ -40,7 +40,7 @@ from .rating_config import RatingConfig
 from .rating_import import KeyRow, RatingSet
 from .rating_stats import (BOOTSTRAP_REPS, Interval, TwoByTwo, bootstrap, icc2,
                            kappa, kappa_method, mcnemar_exact)
-from .session_analysis import parse_number, read_rows
+from .session_analysis import parse_number, read_checked_rows
 
 METHODS = ("relative", "absolute")
 METHOD_NAMES = {"relative": "相對基準線", "absolute": "絕對標準"}
@@ -116,12 +116,18 @@ class SystemCall:
     frames: int
 
 
-def _read_rows(path: Path) -> list[dict]:
-    """逐幀的列。舊檔開頭的舊影格照 `read_rows` 去掉，系統判讀才與分析一致。"""
+def _read_rows(path: Path, calibration=None):
+    """逐幀的列與耳肩距重算結果。舊檔開頭的舊影格照 `read_rows` 去掉，給了標定就
+    重算耳肩距（`read_checked_rows`），系統判讀才與 analyse、cohort 一致。
+
+    重算只影響「絕對門檻」那一法：它看 usable 欄。「相對基準」那一法看 CSV 裡存的
+    posture 欄，那是錄製當下的移動平均判定，重算改不到它。
+    """
     try:
-        return read_rows(Path(path))[0]
+        rows, _, check = read_checked_rows(Path(path), calibration)
     except ValueError:
-        return []
+        return [], None
+    return rows, check
 
 
 def relative_call(rows: list[dict], alarm_share: float) -> SystemCall:
@@ -164,6 +170,7 @@ class SegmentResult:
     reference_score: float | None = None
     calls: dict = field(default_factory=dict)       # 方法 → SystemCall
     rater_scores: dict = field(default_factory=dict)        # 評分者 → 這一段的平均
+    ear_shoulder: object = None     # 這一段 CSV 的耳肩距重算結果（沒給標定時是 None）
     reference_rater_scores: dict = field(default_factory=dict)  # 評分者 → 同趟端正坐的平均
     note: str = ""
 
@@ -205,7 +212,8 @@ class SegmentResult:
 
 
 def segment_results(ratings: RatingSet, key: dict[str, KeyRow], config: RatingConfig,
-                    sessions_root: Path | None = None) -> list[SegmentResult]:
+                    sessions_root: Path | None = None,
+                    calibration=None) -> list[SegmentResult]:
     per_photo: dict[str, list] = {}
     for rating in ratings.ratings:
         per_photo.setdefault(rating.blind_id, []).append(rating)
@@ -238,7 +246,7 @@ def segment_results(ratings: RatingSet, key: dict[str, KeyRow], config: RatingCo
         csv_path = (Path(sessions_root) / segment if sessions_root is not None
                     else Path(first.segment_csv))
         if csv_path.is_file():
-            frames = _read_rows(csv_path)
+            frames, result.ear_shoulder = _read_rows(csv_path, calibration)
             result.calls["relative"] = relative_call(frames, config.alarm_share)
             result.calls["absolute"] = absolute_call(
                 frames, config.absolute_thresholds_deg, config.alarm_share)

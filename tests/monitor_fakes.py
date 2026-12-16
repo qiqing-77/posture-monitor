@@ -11,6 +11,14 @@ from pose.topology import NUM_KEYPOINTS, keypoint_index
 # 角度與方位角要用到的那幾點。腳踝手腕不影響這幾項測試。
 USED = ("left_shoulder", "right_shoulder", "left_ear", "right_ear", "neck",
         "nose", "left_eye", "right_eye")
+# 各點放在一個說得通的坐姿上（mm，相機座標，Y 向下）。全部疊在同一點的話，
+# 耳肩距是 0，會被 unusable_reason 的耳肩距檢查當成錯配擋掉。
+_LAYOUT = {
+    "right_shoulder": (-180.0, 0.0, 650.0), "left_shoulder": (180.0, 0.0, 650.0),
+    "right_ear": (-70.0, -170.0, 650.0), "left_ear": (70.0, -170.0, 650.0),
+    "neck": (0.0, -60.0, 650.0), "nose": (0.0, -180.0, 600.0),
+    "right_eye": (-30.0, -200.0, 610.0), "left_eye": (30.0, -200.0, 610.0),
+}
 
 
 def measurement(theta_ca: float = 5.0, theta_sym: float = 1.0, usable: bool = True,
@@ -20,7 +28,7 @@ def measurement(theta_ca: float = 5.0, theta_sym: float = 1.0, usable: bool = Tr
     points = np.full((NUM_KEYPOINTS, 3), np.nan)
     disparity = np.full(NUM_KEYPOINTS, np.nan)
     for name in USED:
-        points[keypoint_index(name)] = (0.0, 0.0, 650.0)
+        points[keypoint_index(name)] = _LAYOUT[name]
         disparity[keypoint_index(name)] = 0.5
     return PostureMeasurement(
         keypoints_3d=PersonKeypoints3D(points=points),

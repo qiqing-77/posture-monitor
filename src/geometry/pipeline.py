@@ -39,6 +39,14 @@ _MAX_VERTICAL_DISPARITY_PX = 3.0
 # 擋掉的絕大多數只是雜訊：每個座標約 1px，相減後 √2 倍，再加上標定的殘餘偏差。
 # 這個值是依實測分布訂的，取得更多資料後應該回頭校準。
 _MISPAIRED_DISPARITY_PX = 8.0
+# θ_CA 用的那一側，耳朵到肩膀的 3D 距離合理範圍。前面幾道都擋不住「左右各自
+# 對得齊、深度也合理，卻把背景另一個人或錯的部位接成耳與肩」的幀：2026-12-08
+# 實機一幀的耳與肩相距 500mm、高度幾乎一樣，θ_CA 印出 92°，照樣進了平均。
+# 2026-12-16 用全部 120,941 個可用幀算過：中位數 205mm、95% 落在 159~249mm，
+# 80~100mm 只有 25 幀（分布最稀的一段），超過 500mm 的有 251 幀。下限取在那段
+# 稀疏區，聳肩會讓耳肩距變短，所以不往上收；上限遠高於 99.5 百分位（283mm），
+# 只擋解剖上不可能的幀。和 _MISPAIRED_DISPARITY_PX 一樣，資料變多要回頭校準。
+_PLAUSIBLE_EAR_SHOULDER_MM = (80.0, 350.0)
 # 關鍵點定位的殘餘誤差。次像素精修把量化壓到0.2px以下，剩下的是模型本身的抖動，
 # 1px是保守估計，用來換算角度精度。
 _KEYPOINT_NOISE_PX = 1.0
@@ -557,7 +565,26 @@ def unusable_reason(measurement: PostureMeasurement) -> str | None:
 
     if measurement.shared_count < 4:
         return f"左右只有 {measurement.shared_count} 個共同關鍵點"
+
+    length = ear_shoulder_length_mm(measurement)
+    shortest, longest = _PLAUSIBLE_EAR_SHOULDER_MM
+    if length is not None and not (shortest <= length <= longest):
+        side = measurement.theta_ca_side
+        return (f"{side}_ear 到 {side}_shoulder 相距 {length:.0f}mm，"
+                f"不會是同一個人身上的兩點（合理範圍 {shortest:.0f}~{longest:.0f}mm）")
     return None
+
+
+def ear_shoulder_length_mm(measurement: PostureMeasurement) -> float | None:
+    """θ_CA 實際用的那一側，耳朵到肩膀的 3D 距離。哪一側沒有就回傳 None。"""
+    side = measurement.theta_ca_side
+    if side is None:
+        return None
+    ear = measurement.keypoints_3d.get(f"{side}_ear")
+    shoulder = measurement.keypoints_3d.get(f"{side}_shoulder")
+    if ear is None or shoulder is None:
+        return None
+    return float(np.linalg.norm(ear - shoulder))
 
 
 def mispaired_keypoints(measurement: PostureMeasurement) -> list[str]:

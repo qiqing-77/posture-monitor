@@ -5,7 +5,8 @@
 import numpy as np
 import pytest
 
-from geometry.pipeline import (format_measurement, measure_posture, unusable_reason,
+from geometry.pipeline import (ear_shoulder_length_mm, format_measurement,
+                               measure_posture, unusable_reason,
                                plausibility_warnings)
 from geometry_synthetic import make_synthetic_stereo_calibration, project_point
 from pose.keypoints import PersonKeypoints
@@ -414,6 +415,53 @@ def test_rejection_reason_names_what_was_wrong():
     broken[COCO18_KEYPOINT_NAMES.index("right_shoulder"), 1] += 30.0
     reason = unusable_reason(measure_posture(_calib(), left, PersonKeypoints(broken, right.confidences)))
     assert reason is not None and "right_shoulder" in reason
+
+
+def _pose_with_right_ear_at(offset_mm) -> tuple[PersonKeypoints, PersonKeypoints]:
+    """坐姿不變，只把右耳放到右肩加上 offset_mm 的位置。"""
+    pose = _seated_pose()
+    pose["right_ear"] = pose["right_shoulder"] + np.asarray(offset_mm, dtype=float)
+    return _project(pose)
+
+
+def test_rejects_an_ear_and_shoulder_that_cannot_belong_to_one_person():
+    """2026-12-08 實機的一段自然坐：耳與肩相距 500mm、高度幾乎一樣。
+
+    那一幀把畫面邊緣另一個人的點接了進來。左右各自對得齊、深度落在合理範圍、
+    共同關鍵點剛好 4 個，前面幾道全部通過，θ_CA 印出 92° 進了平均。
+    """
+    left, right = _pose_with_right_ear_at([480.0, -10.0, 150.0])
+    m = measure_posture(_calib(), left, right)
+
+    assert m.theta_ca_side == "right"
+    reason = unusable_reason(m)
+    assert reason is not None and "right_ear" in reason and "相距" in reason
+
+
+def test_rejects_an_ear_almost_on_top_of_the_shoulder():
+    """兩點被算到幾乎同一處：實機全部可用幀裡有 105 幀短於 50mm。"""
+    left, right = _pose_with_right_ear_at([5.0, -20.0, 0.0])
+    reason = unusable_reason(measure_posture(_calib(), left, right))
+    assert reason is not None and "相距" in reason
+
+
+def test_keeps_a_shrug_that_brings_the_ear_close_to_the_shoulder():
+    """聳肩時耳肩距本來就會變短。100mm 還是真的姿勢，不該被當成錯配擋掉。"""
+    left, right = _pose_with_right_ear_at([30.0, -95.0, 0.0])
+    m = measure_posture(_calib(), left, right)
+    assert 95.0 < ear_shoulder_length_mm(m) < 105.0
+    assert unusable_reason(m) is None
+
+
+def test_ear_shoulder_length_follows_the_side_theta_ca_used():
+    """右耳缺的時候 θ_CA 改用左側，量的距離也要跟著換到左側。"""
+    pose = _seated_pose()
+    del pose["right_ear"]
+    m = measure_posture(_calib(), *_project(pose))
+    assert m.theta_ca_side == "left"
+    expected = np.linalg.norm(pose["left_ear"] - pose["left_shoulder"])
+    assert ear_shoulder_length_mm(m) == pytest.approx(expected, rel=1e-3)
+    assert unusable_reason(m) is None
 
 
 def _real_run_2026_09_24():
